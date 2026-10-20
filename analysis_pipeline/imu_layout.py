@@ -78,7 +78,9 @@ def real_imu(row, shifted):
 # the accelerometer axes (x, y, z). Must match SPM_AXIS_WEIGHTS in the
 # firmware's main.py. The board sits tilted ~40 deg about the sensor's X
 # axis, so the direction of travel lies in the Y-Z plane: (0, cos 40,
-# sin 40). See the firmware README, "Mounting and the SPM axis".
+# sin 40). See the firmware README, "Mounting and the SPM axis". Keeping a
+# copy here is a stopgap: the firmware README's "Future development" has the
+# idea of the log carrying the board's own settings instead.
 SPM_AXIS_WEIGHTS = (0.0, 0.766, 0.643)
 
 

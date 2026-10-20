@@ -193,6 +193,14 @@ contain. All the code here handles old and new logs alike.
   `--axis-weights x,y,z` changes it for another mounting; `0,1,0` gives back
   the detector's original input.
 
+To revisit: the log versions above are told apart by inspecting the data,
+and `SPM_AXIS_WEIGHTS` is a copy of the firmware's setting. If the saving or
+transmission of the data is revised, the board should write its settings
+(firmware version, axis weights, GPS rate, IMU column layout) into the log
+itself, and this repo should read them from there. See "Future development"
+in the firmware README, which also has the idea of computing the axis on the
+board instead of setting it by hand.
+
 ## Separation of Concerns
 
 | Component | Responsibility | Maintainers | Dependencies |
