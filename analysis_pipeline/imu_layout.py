@@ -74,11 +74,21 @@ def real_imu(row, shifted):
     return az, gx * _TO_G, gy * _TO_G, gz, ax / _TO_G, ay / _TO_G
 
 
-def spm_signal(accel_y):
-    """The input PicoGyroSpmDetector was tuned on: accel Y in deg/s units.
+# The SPM detector's input: the boat's fore-aft acceleration, as weights on
+# the accelerometer axes (x, y, z). Must match SPM_AXIS_WEIGHTS in the
+# firmware's main.py. The board sits tilted ~40 deg about the sensor's X
+# axis, so the direction of travel lies in the Y-Z plane: (0, cos 40,
+# sin 40). See the firmware README, "Mounting and the SPM axis".
+SPM_AXIS_WEIGHTS = (0.0, 0.766, 0.643)
 
-    The detector was tuned on what shifted logs call gyro_x, which is accel
-    Y x ACCEL_SCALE / GYRO_SCALE. The fixed firmware feeds it the same
-    thing, so for an old log this returns exactly its logged gyro_x.
+
+def spm_signal(accel, weights=SPM_AXIS_WEIGHTS):
+    """PicoGyroSpmDetector's input for one sample, computed as the firmware does.
+
+    accel is (x, y, z) in g. The weights are normalised and the result is
+    in the units the detector was tuned in, g x ACCEL_SCALE / GYRO_SCALE
+    (~g x 125). With weights (0, 1, 0) it is exactly the logged gyro_x of
+    a log from before the FIFO fix -- the detector's original input.
     """
-    return accel_y * ACCEL_SCALE / GYRO_SCALE
+    norm = math.sqrt(sum(w * w for w in weights))
+    return sum(w * a for w, a in zip(weights, accel)) / norm * ACCEL_SCALE / GYRO_SCALE
