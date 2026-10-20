@@ -110,6 +110,19 @@ python -m analysis_pipeline.process_csv --exclude "0-1000,5000-10000"
 
 ## Web Application (for software engineers)
 
+> **To decide (Oct 2026): the Flask app is not used.** The standalone
+> `index.html` (tools.pagliuca.net) is what is actually used. `web_app/`,
+> `run_web.py`, the Dockerfiles and `docker-compose.yml` for it should either
+> be removed or moved to a separate repo — to be decided later. Until then
+> it is left as it is.
+>
+> Known issue if it is ever used again: `POST /api/process` sends exclude
+> ranges as point indices, but `web_app/app.py` skips points whose
+> coordinates repeat the previous one, while `process_csv.py` keeps them.
+> The two lists drift apart (rowing_log003: 1356 vs 1435 points), so the
+> exported files exclude a different stretch from the one selected. The same
+> indices are also applied to A rows, where they mean single 10 ms samples.
+
 The web app provides a simple UI for:
 - Visualizing the GPS track
 - Selecting regions to exclude
