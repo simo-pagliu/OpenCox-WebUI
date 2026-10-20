@@ -3,7 +3,8 @@ Interactive accelerometer magnitude viewer for the mixed Pico log format.
 
 This script loads only the `A` rows from the new mixed CSV logs, plots the
 acceleration magnitude, and lets you drag on the plot to change the analysis
-range.
+range. Logs written before the firmware's FIFO fix have their IMU columns
+shifted; the real accelerometer is read from them via imu_layout.
 """
 
 from __future__ import annotations
@@ -11,11 +12,19 @@ from __future__ import annotations
 import argparse
 import csv
 import math
+import os
+import sys
 
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.widgets import SpanSelector
 from scipy.signal import find_peaks
+
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from analysis_pipeline.imu_layout import is_shifted_layout, real_imu  # noqa: E402
 
 
 DEFAULT_CSV = "test_data/rowing_log011.csv"
@@ -42,19 +51,18 @@ def load_accel_magnitude(csv_file):
 
     print(f"Loading data from {csv_file}...")
     with open(csv_file, "r", newline="") as f:
-        reader = csv.DictReader(f)
-        for row in reader:
-            if (row.get("record_type") or "").strip().upper() != "A":
-                continue
+        rows = [row for row in csv.DictReader(f) if (row.get("record_type") or "").strip().upper() == "A"]
+    shifted = is_shifted_layout(rows)
+    if shifted:
+        print("IMU columns shifted (log from before the firmware's FIFO fix): reading the real accelerometer")
 
-            ax = _to_float(row.get("accel_x"), 0.0)
-            ay = _to_float(row.get("accel_y"), 0.0)
-            az = _to_float(row.get("accel_z"), 0.0)
-            mag = math.sqrt(ax * ax + ay * ay + az * az)
+    for row in rows:
+        ax, ay, az = real_imu(row, shifted)[:3]
+        mag = math.sqrt(ax * ax + ay * ay + az * az)
 
-            sample_indices.append(len(sample_indices))
-            uptime_ms.append(_to_int(row.get("uptime_ms"), len(sample_indices) - 1))
-            magnitude.append(mag)
+        sample_indices.append(len(sample_indices))
+        uptime_ms.append(_to_int(row.get("uptime_ms"), len(sample_indices) - 1))
+        magnitude.append(mag)
 
     if not magnitude:
         raise ValueError("No acceleration rows found. This script expects the mixed Pico log format.")

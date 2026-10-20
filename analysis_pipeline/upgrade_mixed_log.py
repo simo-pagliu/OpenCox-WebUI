@@ -14,6 +14,11 @@ depend on the same detector run producing the same catch/exit decisions.
 G/other rows are copied through unchanged aside from padding the new columns
 with blanks.
 
+The detector is fed the real accelerometer (imu_layout.real_imu), as the
+fixed firmware does. Logs written before the firmware's FIFO fix have their
+IMU columns shifted, and their A rows are copied through as they are, so the
+output keeps the original layout.
+
 Requires the OpenCox-RP2350 firmware repo checked out alongside this one (it
 supplies PicoStrokeDetector), or OPENCOX_FIRMWARE_DIR pointing at a checkout.
 
@@ -54,6 +59,7 @@ else:
         "or point OPENCOX_FIRMWARE_DIR at an existing checkout."
     )
 
+from analysis_pipeline.imu_layout import is_shifted_layout, real_imu  # noqa: E402
 from analysis_pipeline.process_csv import MIXED_HEADER_COLUMNS  # noqa: E402
 from stroke_detection import PicoStrokeDetector  # noqa: E402
 
@@ -76,6 +82,7 @@ def upgrade_rows(rows, min_spm=DEFAULT_MIN_SPM, max_spm=DEFAULT_MAX_SPM):
     """Replay A rows through PicoStrokeDetector, returning rows keyed by MIXED_HEADER_COLUMNS."""
     detector = PicoStrokeDetector(min_spm=min_spm, max_spm=max_spm)
     stroke_max_interval_ms = 60000.0 / min_spm
+    shifted = is_shifted_layout(rows)
 
     catches = 0
     out_rows = []
@@ -89,9 +96,7 @@ def upgrade_rows(rows, min_spm=DEFAULT_MIN_SPM, max_spm=DEFAULT_MAX_SPM):
             continue
 
         uptime_ms = int(_to_float(row.get('uptime_ms'), 0.0))
-        accel_x = _to_float(row.get('accel_x'))
-        accel_y = _to_float(row.get('accel_y'))
-        accel_z = _to_float(row.get('accel_z'))
+        accel_x, accel_y, accel_z = real_imu(row, shifted)[:3]
 
         catch = detector.detect_stroke(accel_x, accel_y, accel_z, uptime_ms)
         out_row['stroke_flag'] = '1' if catch else '0'

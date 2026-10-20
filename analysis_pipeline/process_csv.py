@@ -11,9 +11,18 @@ from analysis_pipeline.gps_analysis import (
     DEFAULT_PAUSE_THRESHOLD,
     haversine,
 )
+from analysis_pipeline.imu_layout import IMU_COLUMNS, is_shifted_layout, real_imu
 
 
 MAX_GPS_POINT_SPEED_MPS = 15.0
+# The firmware logs a G row per fix, at 5 Hz since October 2026. Distance and
+# pace come from consecutive points, and over 0.2 s steps the position jitter
+# of every fix adds up (15-44% too much distance in a simulation), so only
+# points at least ~1 s apart are kept -- the same steps the firmware uses for
+# its own distance. 50 ms of slack for fix times that come out at 0.999 s.
+# 1 Hz logs keep every point. Must match web_app/app.py and index.html, since
+# exclude ranges are point indices shared between them.
+MIN_GPS_POINT_SPACING_MS = 950.0
 
 
 def _empty_analysis_payload():
@@ -78,8 +87,9 @@ def load_mixed_log_csv(csv_path):
 
     Returns:
         (all_rows, gps_rows, stroke_rows)
-        - all_rows: A-records (accelerometer stream)
-        - gps_rows: G-records with valid GPS coordinates
+        - all_rows: A-records (accelerometer stream), IMU columns corrected
+          for logs written before the firmware's FIFO fix (see imu_layout)
+        - gps_rows: G-records with valid GPS coordinates, one per second
         - stroke_rows: S-records (per-stroke catch/exit/shape/duration summary)
     """
     all_rows = []
@@ -134,6 +144,11 @@ def load_mixed_log_csv(csv_path):
             else:
                 raise ValueError(f'Unsupported record_type: {row_type}')
 
+    if is_shifted_layout(all_rows):
+        for row in all_rows:
+            for col, value in zip(IMU_COLUMNS, real_imu(row, True)):
+                row[col] = '%.4f' % value
+
     gps_rows.sort(key=lambda row: (float(row.get('time', 0.0) or 0.0), int(float(row.get('uptime_ms', 0) or 0))))
 
     filtered_gps_rows = []
@@ -152,7 +167,7 @@ def load_mixed_log_csv(csv_path):
             previous_row = filtered_gps_rows[-1]
             previous_time = float(previous_row.get('time', 0.0) or 0.0)
             delta_ms = time_value - previous_time
-            if delta_ms <= 0:
+            if delta_ms < MIN_GPS_POINT_SPACING_MS:
                 continue
 
             distance_m = haversine(

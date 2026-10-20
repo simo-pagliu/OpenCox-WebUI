@@ -38,6 +38,10 @@ MIXED_HEADER = [
 SHAPE_POINT_COUNT = 5
 
 MAX_GPS_POINT_SPEED_MPS = 15.0
+# One point per second, even from 5 Hz logs: see MIN_GPS_POINT_SPACING_MS in
+# analysis_pipeline/process_csv.py, which this must match (exclude ranges
+# are point indices shared between the two).
+MIN_GPS_POINT_SPACING_MS = 950.0
 
 
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
@@ -128,7 +132,7 @@ def load_gps_points(csv_path):
         if ordered_points:
             previous_point = ordered_points[-1]
             delta_ms = point['time'] - previous_point['time']
-            if delta_ms <= 0:
+            if delta_ms < MIN_GPS_POINT_SPACING_MS:
                 continue
 
             distance_m = haversine(previous_point['lat'], previous_point['lon'], point['lat'], point['lon'])

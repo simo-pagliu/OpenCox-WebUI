@@ -18,6 +18,12 @@ is left untouched: those still come from the accel-based detector, and
 whether gyro_x's small mid-cycle peak is "catch" or "exit" is a separate,
 not-yet-decided question. Only the spm column changes.
 
+Correction (Oct 2026): "gyro_x" was never the gyro. The firmware's FIFO
+shift (see imu_layout) filled that column with accelerometer Y, and that is
+what the detector was tuned on. Logs from the fixed firmware log the real
+gyro there, so the detector's input now comes from imu_layout.spm_signal(),
+which is accel Y in the old units for both kinds of log.
+
 Requires the OpenCox-RP2350 firmware repo checked out alongside this one (it
 supplies PicoGyroSpmDetector), or OPENCOX_FIRMWARE_DIR pointing at a checkout.
 
@@ -57,6 +63,7 @@ else:
         "or point OPENCOX_FIRMWARE_DIR at an existing checkout."
     )
 
+from analysis_pipeline.imu_layout import is_shifted_layout, real_imu, spm_signal  # noqa: E402
 from analysis_pipeline.process_csv import MIXED_HEADER_COLUMNS  # noqa: E402
 from gyro_stroke_detection import PicoGyroSpmDetector  # noqa: E402
 
@@ -73,8 +80,9 @@ def _to_float(value, default=0.0):
 
 
 def convert_rows(rows, min_spm=DEFAULT_MIN_SPM, max_spm=DEFAULT_MAX_SPM):
-    """Replay A rows' gyro_x through PicoGyroSpmDetector, overwriting spm on G/S rows."""
+    """Replay A rows' accel Y through PicoGyroSpmDetector, overwriting spm on G/S rows."""
     detector = PicoGyroSpmDetector(min_spm=min_spm, max_spm=max_spm)
+    shifted = is_shifted_layout(rows)
 
     catches = 0
     out_rows = []
@@ -84,8 +92,8 @@ def convert_rows(rows, min_spm=DEFAULT_MIN_SPM, max_spm=DEFAULT_MAX_SPM):
 
         if record_type == 'A':
             uptime_ms = int(_to_float(row.get('uptime_ms'), 0.0))
-            gyro_x = _to_float(row.get('gyro_x'))
-            if detector.update(gyro_x, uptime_ms):
+            accel_y = real_imu(row, shifted)[1]
+            if detector.update(spm_signal(accel_y), uptime_ms):
                 catches += 1
             # No external timeout reset here (unlike PicoStrokeDetector):
             # _handle_catch already clears stroke_intervals/current_spm the

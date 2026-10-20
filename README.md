@@ -149,6 +149,30 @@ Output CSVs:
 - `gps_data.csv` - Columns: `uptime_ms, gps_lat, gps_lon`
 - `accel_data.csv` - Columns: `uptime_ms, accel_x, accel_y, accel_z`
 
+## Log versions
+
+Two firmware changes (OpenCox-RP2350, October 2026) changed what the logs
+contain. All the code here handles old and new logs alike.
+
+- **G rows at 5 Hz.** The firmware now logs every GPS fix, 5 per second.
+  Distance and pace are computed from consecutive points, and over 0.2 s
+  steps the position jitter of every fix adds up. So all three loaders
+  (`index.html`, `web_app/app.py`, `analysis_pipeline/process_csv.py`) keep
+  only points at least ~1 s apart (`MIN_GPS_POINT_SPACING_MS`), the same
+  steps the firmware uses for its own distance. 1 Hz logs keep every point.
+  The constant must stay the same in all three, because exclude ranges are
+  point indices shared between the web app and the pipeline.
+- **IMU columns fixed.** Before the fix, the MPU6050 FIFO overflowed during
+  startup and every `A` row was read two values off: the logged
+  `accel_x/y/z` were gyro Y, gyro Z and accel X, and `gyro_x/gyro_y` were
+  accel Y/Z. `analysis_pipeline/imu_layout.py` recognises those logs (their
+  logged accelerometer reads ~0.1 g instead of ~1 g) and returns the real
+  values. `process_csv.py` corrects the `A` rows as it loads them, so
+  `accel_data.csv` holds real values for both kinds of log. The SPM
+  detector replay (`convert_spm_gyro.py`) gets accel Y, the signal it was
+  tuned on, from both. `S` rows from old logs were computed from the
+  shifted columns and carry no meaning.
+
 ## Separation of Concerns
 
 | Component | Responsibility | Maintainers | Dependencies |

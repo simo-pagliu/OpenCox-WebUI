@@ -1331,6 +1331,12 @@ a { color: var(--accent); }
         ];
         const DEFAULT_PAUSE_THRESHOLD = 1.5;
         const MAX_GPS_POINT_SPEED_MPS = 15.0;
+        // The firmware logs a G row per fix, at 5 Hz since October 2026.
+        // Distance and pace come from consecutive points, and over 0.2 s
+        // steps the position jitter of every fix adds up, so only points at
+        // least ~1 s apart are kept (50 ms of slack for 0.999 s gaps). 1 Hz
+        // logs keep every point. Same rule as the Python loaders.
+        const MIN_GPS_POINT_SPACING_MS = 950.0;
 
         function parseCsvLine(line) {
             const fields = [];
@@ -1418,7 +1424,7 @@ a { color: var(--accent); }
                 if (orderedPoints.length > 0) {
                     const previous = orderedPoints[orderedPoints.length - 1];
                     const deltaMs = point.time - previous.time;
-                    if (deltaMs <= 0) {
+                    if (deltaMs < MIN_GPS_POINT_SPACING_MS) {
                         continue;
                     }
 
