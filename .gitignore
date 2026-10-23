@@ -7,3 +7,6 @@ output/
 /test_data
 *.csv
 .claude/settings.json
+
+# Obsolete code kept locally for reference, never pushed
+old/
