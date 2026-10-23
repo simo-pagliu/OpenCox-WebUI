@@ -25,9 +25,7 @@ MIN_GPS_POINT_SPACING_MS = 950.0
 MIXED_HEADER_COLUMNS = [
     'record_type', 'date', 'time', 'uptime_ms', 'accel_x', 'accel_y', 'accel_z',
     'gyro_x', 'gyro_y', 'gyro_z', 'speed_mps', 'spm', 'gps_lat', 'gps_lon',
-    'distance_m', 'stroke_flag', 'sats', 'hdop', 'fix_quality', 'course_deg',
-    'catch_duration_ms', 'exit_duration_ms', 'shape_0', 'shape_1', 'shape_2', 'shape_3', 'shape_4',
-    'stroke_duration_ms'
+    'distance_m', 'stroke_flag', 'sats', 'hdop', 'fix_quality', 'course_deg'
 ]
 
 
