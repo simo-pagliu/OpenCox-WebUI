@@ -2,7 +2,6 @@
 
 import csv
 import argparse
-import json
 import os
 from analysis_pipeline.gps_analysis import (
     analyze_gps,
@@ -11,42 +10,16 @@ from analysis_pipeline.gps_analysis import (
     DEFAULT_PAUSE_THRESHOLD,
     haversine,
 )
-from analysis_pipeline.imu_layout import IMU_COLUMNS, is_shifted_layout, real_imu
 
 
 MAX_GPS_POINT_SPEED_MPS = 15.0
-# The firmware logs a G row per fix, at 5 Hz since October 2026. Distance and
-# pace come from consecutive points, and over 0.2 s steps the position jitter
-# of every fix adds up (15-44% too much distance in a simulation), so only
+# The firmware logs a G row per fix, at 5 Hz since October 2026. Distance
+# comes from consecutive points, and over 0.2 s steps the position jitter of
+# every fix adds up (15-44% too much distance in a simulation), so only
 # points at least ~1 s apart are kept -- the same steps the firmware uses for
 # its own distance. 50 ms of slack for fix times that come out at 0.999 s.
-# 1 Hz logs keep every point. Must match web_app/app.py and index.html, since
-# exclude ranges are point indices shared between them.
+# 1 Hz logs keep every point. Same rule as index.html.
 MIN_GPS_POINT_SPACING_MS = 950.0
-
-
-def _empty_analysis_payload():
-    """Return a non-stale analysis payload for files with insufficient GPS points."""
-    return {
-        'lats': [],
-        'lons': [],
-        'times_ms': [],
-        'original_indices': [],
-        'speeds': [],
-        'paces': [],
-        'distances': [],
-        'moving_distances': [],
-        'is_pause': [],
-        'total_distance': 0.0,
-        'moving_distance': 0.0,
-        'total_time': 0.0,
-        'moving_time': 0.0,
-        'avg_speed': 0.0,
-        'avg_pace': 0.0,
-        'pause_percentage': 0.0,
-        'pause_count': 0,
-        'insufficient_gps_points': True
-    }
 
 
 MIXED_HEADER_COLUMNS = [
@@ -58,43 +31,19 @@ MIXED_HEADER_COLUMNS = [
 ]
 
 
-def _parse_optional_float(value):
-    if value in (None, ''):
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
-
-
-def _validate_mixed_header(fieldnames):
-    if list(fieldnames or []) != MIXED_HEADER_COLUMNS:
-        raise ValueError('Unsupported CSV format. Expected the mixed Pico log header.')
-
-
-
-
 def load_csv(csv_path):
-    """Load the mixed log and split it into accel, GPS, and stroke rows."""
-    return load_mixed_log_csv(csv_path)
-
-
-def load_mixed_log_csv(csv_path):
     """
     Load the mixed Pico log format.
 
     Expected header: see MIXED_HEADER_COLUMNS above.
 
     Returns:
-        (all_rows, gps_rows, stroke_rows)
-        - all_rows: A-records (accelerometer stream), IMU columns corrected
-          for logs written before the firmware's FIFO fix (see imu_layout)
+        (all_rows, gps_rows)
+        - all_rows: A-records (accelerometer stream)
         - gps_rows: G-records with valid GPS coordinates, one per second
-        - stroke_rows: S-records (per-stroke catch/exit/shape/duration summary)
     """
     all_rows = []
     gps_rows = []
-    stroke_rows = []
 
     with open(csv_path, 'r', newline='') as f:
         reader = csv.DictReader(f)
@@ -125,29 +74,8 @@ def load_mixed_log_csv(csv_path):
                     'fix_quality': row.get('fix_quality', ''),
                     'course_deg': row.get('course_deg', ''),
                 })
-            elif row_type == 'S':
-                uptime_val = _parse_optional_float(row.get('uptime_ms'))
-                if uptime_val is None:
-                    continue
-                stroke_rows.append({
-                    'uptime_ms': uptime_val,
-                    'spm': row.get('spm', ''),
-                    'catch_duration_ms': row.get('catch_duration_ms', ''),
-                    'exit_duration_ms': row.get('exit_duration_ms', ''),
-                    'shape_0': row.get('shape_0', ''),
-                    'shape_1': row.get('shape_1', ''),
-                    'shape_2': row.get('shape_2', ''),
-                    'shape_3': row.get('shape_3', ''),
-                    'shape_4': row.get('shape_4', ''),
-                    'stroke_duration_ms': row.get('stroke_duration_ms', ''),
-                })
             else:
                 raise ValueError(f'Unsupported record_type: {row_type}')
-
-    if is_shifted_layout(all_rows):
-        for row in all_rows:
-            for col, value in zip(IMU_COLUMNS, real_imu(row, True)):
-                row[col] = '%.4f' % value
 
     gps_rows.sort(key=lambda row: (float(row.get('time', 0.0) or 0.0), int(float(row.get('uptime_ms', 0) or 0))))
 
@@ -182,50 +110,7 @@ def load_mixed_log_csv(csv_path):
 
         filtered_gps_rows.append(row)
 
-    stroke_rows.sort(key=lambda row: row['uptime_ms'])
-
-    return all_rows, filtered_gps_rows, stroke_rows
-
-
-def load_unified_log_csv(csv_path):
-    """
-    Load unified single-file format (no record_type).
-
-    Format:
-      date,time,uptime_ms,accel_x,accel_y,accel_z,gyro_x,gyro_y,gyro_z,
-      speed_mps,spm,gps_lat,gps_lon,distance_m,paused
-
-    Returns:
-        (all_rows, gps_rows)
-        - all_rows: all rows (accelerometer + metadata)
-        - gps_rows: rows with valid GPS coordinates
-    """
-    all_rows = []
-    gps_rows = []
-
-    with open(csv_path, 'r') as f:
-        reader = csv.DictReader(f)
-        for row in reader:
-            all_rows.append(row)
-            try:
-                lat = float(row.get('gps_lat', ''))
-                lon = float(row.get('gps_lon', ''))
-            except (ValueError, TypeError):
-                continue
-
-            if lat == 0 or lon == 0:
-                continue
-
-            gps_rows.append({
-                'lat': row.get('gps_lat', ''),
-                'lon': row.get('gps_lon', ''),
-                'time': row.get('time', ''),
-                'speed_mps': row.get('speed_mps', ''),
-                'spm': row.get('spm', ''),
-                'uptime_ms': row.get('uptime_ms', ''),
-            })
-
-    return all_rows, gps_rows
+    return all_rows, filtered_gps_rows
 
 
 def parse_exclude_ranges(exclude_str):
@@ -261,20 +146,18 @@ def is_excluded(index, exclude_ranges):
     return False
 
 
-def generate_output_files(gps_rows, all_rows, stroke_rows, exclude_ranges, output_dir='output', format_type='log_session'):
+def generate_output_files(gps_rows, all_rows, exclude_ranges, output_dir='output'):
     """
     Generate output CSV files.
 
     Args:
         gps_rows: Rows with GPS data (unique coordinates at ~1000ms intervals)
         all_rows: All rows with accelerometer data
-        stroke_rows: Per-stroke catch/exit/shape/duration summary rows (S records)
         exclude_ranges: List of (start, end) tuples to exclude
         output_dir: Directory for output files
-        format_type: retained only for call-site compatibility; mixed logs only are supported
 
     Returns:
-        Tuple of (gps_output_path, accel_output_path, stroke_output_path)
+        Tuple of (gps_output_path, accel_output_path)
     """
     if os.path.exists(output_dir) and not os.path.isdir(output_dir):
         os.remove(output_dir)
@@ -323,32 +206,7 @@ def generate_output_files(gps_rows, all_rows, stroke_rows, exclude_ranges, outpu
                     row.get('stroke_flag', ''),
                 ])
 
-    # Stroke output: one row per completed stroke (catch/exit/shape/duration summary)
-    stroke_output_path = os.path.join(output_dir, 'stroke_data.csv')
-
-    with open(stroke_output_path, 'w', newline='') as f:
-        writer = csv.writer(f)
-
-        writer.writerow([
-            'uptime_ms', 'spm', 'catch_duration_ms', 'exit_duration_ms',
-            'shape_0', 'shape_1', 'shape_2', 'shape_3', 'shape_4', 'stroke_duration_ms'
-        ])
-        for i, row in enumerate(stroke_rows):
-            if not is_excluded(i, exclude_ranges):
-                writer.writerow([
-                    row.get('uptime_ms', ''),
-                    row.get('spm', ''),
-                    row.get('catch_duration_ms', ''),
-                    row.get('exit_duration_ms', ''),
-                    row.get('shape_0', ''),
-                    row.get('shape_1', ''),
-                    row.get('shape_2', ''),
-                    row.get('shape_3', ''),
-                    row.get('shape_4', ''),
-                    row.get('stroke_duration_ms', ''),
-                ])
-
-    return gps_output_path, accel_output_path, stroke_output_path
+    return gps_output_path, accel_output_path
 
 
 def analyze_and_print_stats(gps_rows, exclude_ranges, pause_threshold=DEFAULT_PAUSE_THRESHOLD):
@@ -360,31 +218,26 @@ def analyze_and_print_stats(gps_rows, exclude_ranges, pause_threshold=DEFAULT_PA
         exclude_ranges: List of (start, end) tuples to exclude
         pause_threshold: Speed threshold in m/s below which points are considered pauses.
                          Set to None to disable pause detection. Default: 1.5 m/s
-    
-    Returns:
-        Dictionary with analysis results including speeds, paces, lats, lons, times
     """
     # Extract data for analysis
     lats = []
     lons = []
     times_ms = []
-    original_indices = []
-    
+
     for i, row in enumerate(gps_rows):
         if not is_excluded(i, exclude_ranges):
             try:
                 lats.append(float(row['lat']))
                 lons.append(float(row['lon']))
                 times_ms.append(float(row.get('time', 0)))
-                original_indices.append(i)
             except (ValueError, KeyError, IndexError) as e:
                 print(f"Error processing row {i}: {e}")
                 pass
     
     if len(lats) < 2:
         print("Not enough GPS data for analysis.")
-        return None
-    
+        return
+
     # Run analysis with pause detection
     result = analyze_gps(lats, lons, times_ms, pause_threshold=pause_threshold)
     
@@ -418,27 +271,6 @@ def analyze_and_print_stats(gps_rows, exclude_ranges, pause_threshold=DEFAULT_PA
             print(f"  Max pace: {format_pace(max(valid_paces))} /500m")
     
     print("=" * 60)
-    
-    # Return analysis data for web app
-    return {
-        'lats': lats,
-        'lons': lons,
-        'times_ms': times_ms,
-        'original_indices': original_indices,
-        'speeds': result['speeds'],
-        'paces': result['paces'],
-        'distances': result['distances'],
-        'moving_distances': result['moving_distances'],
-        'is_pause': result['is_pause'],
-        'total_distance': result['total_distance'],
-        'moving_distance': result['moving_distance'],
-        'total_time': result['total_time'],
-        'moving_time': result['moving_time'],
-        'avg_speed': result['avg_speed'],
-        'avg_pace': result['avg_pace'],
-        'pause_percentage': result['pause_percentage'],
-        'pause_count': result['pause_count']
-    }
 
 
 def main():
@@ -475,10 +307,9 @@ def main():
     
     # Load CSV
     print(f"Loading CSV file: {args.csv}")
-    all_rows, gps_rows, stroke_rows = load_csv(args.csv)
+    all_rows, gps_rows = load_csv(args.csv)
     print(f"Loaded {len(all_rows)} total rows")
     print(f"Found {len(gps_rows)} rows with GPS data")
-    print(f"Found {len(stroke_rows)} stroke summary rows")
     
     # Parse exclude ranges
     exclude_ranges = parse_exclude_ranges(args.exclude)
@@ -496,25 +327,15 @@ def main():
     
     # Generate output files
     print(f"\nGenerating output files in '{args.output_dir}'...")
-    gps_path, accel_path, stroke_path = generate_output_files(
-        gps_rows, all_rows, stroke_rows, exclude_ranges, args.output_dir
+    gps_path, accel_path = generate_output_files(
+        gps_rows, all_rows, exclude_ranges, args.output_dir
     )
     print(f"GPS data saved to: {gps_path}")
     print(f"Accel data saved to: {accel_path}")
-    print(f"Stroke data saved to: {stroke_path}")
-    
-    # Analyze and print statistics
-    analysis_result = analyze_and_print_stats(gps_rows, exclude_ranges, pause_threshold)
 
-    # Always overwrite analysis JSON to prevent stale fallback from previous runs.
-    analysis_json_path = os.path.join(args.output_dir, 'analysis_results.json')
-    if not analysis_result:
-        analysis_result = _empty_analysis_payload()
-        print("Insufficient GPS points for full analysis; writing empty analysis payload.")
-    with open(analysis_json_path, 'w') as f:
-        json.dump(analysis_result, f, indent=2)
-    print(f"Analysis results saved to: {analysis_json_path}")
-    
+    # Analyze and print statistics
+    analyze_and_print_stats(gps_rows, exclude_ranges, pause_threshold)
+
     print(f"\nDone! Output files generated successfully.")
 
 

@@ -1322,10 +1322,9 @@ a { color: var(--accent); }
             }
         }
 
-        // --- CSV parsing and GPS analysis (ported from the Python analysis
-        // pipeline — see analysis_pipeline/gps_analysis.py and
-        // web_app/app.py's analyze_section — so the tool runs entirely
-        // client-side with no server round trip). ---
+        // --- CSV parsing and GPS analysis, entirely client-side with no
+        // server round trip (distance and pauses as in
+        // analysis_pipeline/gps_analysis.py). ---
 
         const MIXED_HEADER = [
             'record_type', 'date', 'time', 'uptime_ms', 'accel_x', 'accel_y', 'accel_z',
@@ -1340,7 +1339,7 @@ a { color: var(--accent); }
         // Distance comes from consecutive points, and over 0.2 s steps the
         // position jitter of every fix adds up, so only points at least ~1 s
         // apart are kept (50 ms of slack for 0.999 s gaps). 1 Hz logs keep
-        // every point. Same rule as the Python loaders. Pace doesn't use
+        // every point. Same rule as process_csv.py. Pace doesn't use
         // these points: it comes from every fix's speed, per stroke.
         const MIN_GPS_POINT_SPACING_MS = 950.0;
         // Stroke limits of the firmware's SPM detector (main.py: SPM_MAX 50,
@@ -1348,9 +1347,6 @@ a { color: var(--accent); }
         // a pause, or a catch the detector missed.
         const MIN_STROKE_MS = Math.floor(60000 / 50);
         const MAX_STROKE_MS = Math.floor(60000 / 14);
-        // Old logs: see isShiftedLayout(). Every 100th A row is plenty.
-        const LAYOUT_SAMPLE_EVERY = 100;
-        const GYRO_TO_G = 131.0 / 16384.0; // a value logged as deg/s, back to g
 
         function parseCsvLine(line) {
             const fields = [];
@@ -1383,9 +1379,8 @@ a { color: var(--accent); }
         }
 
         // Parses the mixed Pico log CSV. Returns {points, strokes}: the
-        // ordered, filtered GPS points used by the map/charts (same validation
-        // and filtering as load_gps_points() in the original Flask app), and
-        // the strokes from the A rows' catches (see buildStrokes).
+        // ordered, filtered GPS points used by the map/charts, and the
+        // strokes from the A rows' catches (see buildStrokes).
         function loadLogFromCsvText(text) {
             const lines = text.split(/\r\n|\r|\n/).filter((line, i, arr) => !(i === arr.length - 1 && line === ''));
             if (lines.length === 0) {
@@ -1399,8 +1394,6 @@ a { color: var(--accent); }
 
             const rawPoints = [];
             const catchUptimes = [];
-            const layoutSample = {logged: [], moved: []};
-            let aRowCount = 0;
             for (let rowIndex = 0; rowIndex < lines.length - 1; rowIndex++) {
                 const fields = parseCsvLine(lines[rowIndex + 1]);
                 const row = {};
@@ -1410,9 +1403,6 @@ a { color: var(--accent); }
                 if (recordType === 'A') {
                     if ((row.stroke_flag || '').trim() === '1') {
                         catchUptimes.push(parseFloat(row.uptime_ms));
-                    }
-                    if (aRowCount++ % LAYOUT_SAMPLE_EVERY === 0) {
-                        sampleLayout(row, layoutSample);
                     }
                     continue;
                 }
@@ -1445,11 +1435,6 @@ a { color: var(--accent); }
                 });
             }
 
-            if (isShiftedLayout(layoutSample)) {
-                throw new Error('This log comes from firmware before the October 2026 fixes, '
-                    + 'which this page no longer reads (see the README, "Log versions").');
-            }
-
             rawPoints.sort((a, b) => (a.time - b.time) || (a.index - b.index));
             const strokes = buildStrokes(rawPoints, catchUptimes);
 
@@ -1480,27 +1465,6 @@ a { color: var(--accent); }
             }
 
             return {points: orderedPoints, strokes};
-        }
-
-        // Logs from before the October 2026 firmware fixes had the IMU
-        // columns shifted by a FIFO overflow, and their stroke_flag came from
-        // a detector that counted most strokes twice. Gravity gives them
-        // away: the logged accelerometer reads ~0.1 g instead of ~1 g, while
-        // accel_z, gyro_x and gyro_y (back in g) make the ~1 g. Same test as
-        // analysis_pipeline/imu_layout.is_shifted_layout().
-        function sampleLayout(row, sample) {
-            const [ax, ay, az, gx, gy] = ['accel_x', 'accel_y', 'accel_z', 'gyro_x', 'gyro_y']
-                .map(name => parseFloat(row[name]) || 0);
-            sample.logged.push(Math.sqrt(ax * ax + ay * ay + az * az));
-            sample.moved.push(Math.sqrt(az * az + (gx * GYRO_TO_G) ** 2 + (gy * GYRO_TO_G) ** 2));
-        }
-
-        function isShiftedLayout(sample) {
-            if (!sample.logged.length) {
-                return false;
-            }
-            const moved = median(sample.moved);
-            return median(sample.logged) < 0.5 && moved > 0.8 && moved < 1.2;
         }
 
         // One stroke per pair of consecutive catches (A rows' stroke_flag)
@@ -1577,12 +1541,12 @@ a { color: var(--accent); }
             return sorted[f] * (c - k) + sorted[c] * (k - f);
         }
 
-        // Started as a port of analyze_section() from web_app/app.py: computes
-        // full statistics (distance, pace, SPM, pauses, percentiles) for a
-        // range of GPS points. Used both for the full-track stats (startIdx=0,
-        // endIdx=points.length-1) and for the current chart selection. Unlike
-        // app.py, pace and speed (min/median/max, percentiles, distribution)
-        // are per stroke; the average is still moving distance / moving time.
+        // Computes full statistics (distance, pace, SPM, pauses, percentiles)
+        // for a range of GPS points. Used both for the full-track stats
+        // (startIdx=0, endIdx=points.length-1) and for the current chart
+        // selection. Pace and speed (min/median/max, percentiles,
+        // distribution) are per stroke; the average is moving distance /
+        // moving time.
         function analyzeSection(points, startIdx, endIdx, pauseThreshold) {
             if (pauseThreshold === null || pauseThreshold === undefined) {
                 pauseThreshold = DEFAULT_PAUSE_THRESHOLD;
@@ -3289,23 +3253,6 @@ a { color: var(--accent); }
 
         function hideLegend() {
             document.getElementById('colorbar-fixed').classList.remove('visible');
-        }
-
-        function findNearestPoint(latlng) {
-            let minDist = Infinity;
-            let minIdx = 0;
-            for (let i = 0; i < gpsPoints.length; i++) {
-                const p = gpsPoints[i];
-                const dist = Math.sqrt(
-                    Math.pow(p.lat - latlng.lat, 2) + 
-                    Math.pow(p.lon - latlng.lng, 2)
-                );
-                if (dist < minDist) {
-                    minDist = dist;
-                    minIdx = i;
-                }
-            }
-            return minIdx;
         }
 
 
