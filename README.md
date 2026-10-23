@@ -1,97 +1,95 @@
 # OpenCox UI
 
-Web page for OpenCox rowing telemetry. Reads the CSV logs recorded on the
-boat and turns them into distance, speed, pace and stroke-rate analysis.
+A web page for analysing OpenCox rowing logs. Open a session's CSV file and
+it shows the track on a map, pace and stroke rate along the session, and
+statistics for the whole session or any stretch of it.
 
 Part of [OpenCox](https://github.com/simo-pagliu/OpenCox):
 
 | Repo | Contents |
 |------|----------|
-| **OpenCoxUI** (this one) | Web page |
-| [OpenCox-RP2350](https://github.com/simo-pagliu/OpenCox-RP2350) | Pico 2 W firmware that records the logs |
+| **OpenCoxUI** (this one) | Web page that analyses the logs |
+| [OpenCox-RP2350](https://github.com/simo-pagliu/OpenCox-RP2350) | Firmware for the logger that records them |
 
-## Layout
+## Features
+
+- **Pace & stroke rate profile** along the session, with distance and time
+  axes. Pace is shown per stroke.
+- **Map** of the track, plain or coloured by pace or stroke rate, on a fixed
+  scale (comparable across sessions) or one fitted to what's on screen.
+- **Selection**: drag across the profile, or type a distance or time range,
+  to analyse one stretch, such as a single piece; double-click to clear.
+  The map, statistics and a zoomed pace chart follow the selection.
+- **Statistics**: distance, time, average pace and stroke rate, and the
+  average, median, minimum, maximum and 1st/99th percentiles of pace, stroke
+  rate and speed, with pace and stroke rate distributions.
+
+Everything runs in the browser: the log never leaves your computer, and
+there is no server-side code. The libraries are bundled in `vendor/`; only
+the map tiles (Esri World Dark Gray) are loaded from the internet.
+
+## Running it
+
+Open `index.html` in a browser and pick a log file. No build step or
+installation is needed, and the page also works opened straight from disk.
+
+## Deployment
+
+The page is static files: `index.html`, `css/`, `js/` and `vendor/`. Copy
+them to any web server or static hosting. All paths are relative, so it can
+be served from a sub-folder.
+
+A Docker image with nginx is included:
+
+```bash
+docker build -t opencox-ui .
+docker run --rm -p 8080:80 opencox-ui
+```
+
+Then open <http://localhost:8080>. Behind a reverse proxy, point it at the
+container's port 80.
+
+## How the numbers are computed
+
+- **Pace** is computed per stroke: the mean GPS speed over the fixes from one
+  catch to the next, using the catches the logger marks in the log
+  (`stroke_flag`). The boat's speed surges within every stroke, so a whole
+  stroke is the natural unit to average over. Gaps between catches outside
+  1.2–4.3 s (a pause, or a missed catch) are not counted as strokes and leave
+  a gap in the charts.
+- **Distance** is measured between GPS points at least about 1 s apart:
+  summing every 0.2 s step would add the position noise of each fix.
+- **Average pace and speed** are moving distance over moving time; stretches
+  slower than 1.5 m/s count as pauses. Distance and time in the summary cover
+  the whole selection, pauses included.
+- **Stroke rate** is the SPM recorded by the logger.
+
+The log format is described in the
+[firmware README](https://github.com/simo-pagliu/OpenCox-RP2350#log-format).
+
+## Project structure
 
 ```
 .
-├── index.html              # Markup only
+├── index.html              # Markup
 ├── css/app.css             # Styles
 ├── js/                     # Scripts, loaded by index.html in this order:
 │   ├── util.js             #   helpers: debounce, formatting, median
 │   ├── state.js            #   shared state, chart theme
-│   ├── log.js              #   CSV parsing, strokes, stats for a stretch
+│   ├── log.js              #   CSV parsing, strokes, statistics for a stretch
 │   ├── charts.js           #   pace & stroke rate profile, selection chart
-│   ├── stats.js            #   stats box, distributions
-│   ├── map.js              #   map, pace/SPM colour layers, legend
-│   ├── selection.js        #   selecting a stretch, auto re-analysis
-│   └── app.js              #   opening a file, startup, control wiring
-├── vendor/                 # Leaflet 1.9.4, Chart.js 4.4.0 (unmodified)
-└── Dockerfile, nginx.conf  # Serve the page (tools.pagliuca.net)
+│   ├── stats.js            #   statistics panel, distributions
+│   ├── map.js              #   map, colour layers, legend
+│   ├── selection.js        #   selecting a stretch
+│   └── app.js              #   opening a file, startup
+├── vendor/                 # Leaflet 1.9.4, Chart.js 4.4.0
+└── Dockerfile, nginx.conf  # Container image
 ```
 
-## Web page
-
-Open a log and the page shows the track on a map, pace and stroke rate along
-the session, and stats for the whole session or a selected stretch.
-Everything runs client-side (no upload, no backend, no CDN). There is no
-build step: the scripts are plain scripts sharing their globals, not ES
-modules, so the page also works opened straight from disk. Their order in
-`index.html` matters, since at load time each uses what the ones before it
-define. Open `index.html` in a browser, or serve it:
-
-```bash
-docker build -t open-cox .
-docker run --rm -p 8080:80 open-cox
-```
-
-Then open `http://localhost:8080`. It is what `tools.pagliuca.net/open-cox/`
-serves; the compose service block for that deployment repo:
-
-```yaml
-open-cox:
-  build: ./open-cox
-  container_name: tools-pagliuca-net-open-cox
-  restart: unless-stopped
-  networks:
-    - proxy
-  labels:
-    - "traefik.enable=true"
-    - "traefik.http.routers.open-cox.rule=Host(`tools.pagliuca.net`) && PathPrefix(`/open-cox`)"
-    - "traefik.http.routers.open-cox.entrypoints=websecure"
-    - "traefik.http.routers.open-cox.tls.certresolver=cloudflare"
-    - "traefik.http.routers.open-cox.priority=10"
-    - "traefik.http.services.open-cox.loadbalancer.server.port=80"
-```
-
-How it reads a log:
-
-- **Pace per stroke.** At 5 Hz the GPS speed shows the boat surging within
-  every stroke, and pace from 0.2 s position steps was mostly position
-  jitter. The pace is the mean of the GPS speed field from one catch to the
-  next (`stroke_flag` on the `A` rows), over every fix: one value per stroke
-  on the charts, the map colors, the distribution and the pace/speed stats.
-  The average pace is moving distance / moving time. Strokes are limited
-  like the firmware's SPM detector (1.2–4.3 s); a longer gap is a pause or a
-  missed catch, and leaves a gap in the charts.
-- **Distance from ~1 s steps.** The firmware logs every GPS fix, 5 per
-  second. Distance comes from consecutive points, and over 0.2 s steps the
-  position jitter of every fix adds up, so only points at least ~1 s apart
-  are kept (`MIN_GPS_POINT_SPACING_MS`), the same steps the firmware uses for
-  its own distance.
-
-## Logs
-
-The log format is described in the firmware README ("Log format"). The
-software is in beta and keeps no backward compatibility: logs recorded
-before the October 2026 firmware fixes were converted to the current format
-once, on 23/10/2026, and the conversion code removed.
-
-`rowing_log.csv` here was recorded with the board tilted the other way from
-the current mounting (gravity +0.46 g on Y, against −0.6 g since), so its
-catches were found along the fore-aft axis (0, 0.875, −0.485), not the
-firmware's `SPM_AXIS_WEIGHTS`. Nothing in a log records its mounting yet; the
-firmware README's "Future development" has the idea of writing the board's
-settings into the log.
+The scripts are plain scripts that share their globals, not ES modules, so
+the page works without a build step and from `file://`. Their order in
+`index.html` matters: at load time each script uses only what the scripts
+before it define.
 
 ## License
 
