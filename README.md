@@ -168,18 +168,16 @@ Firmware changes in OpenCox-RP2350 (October 2026) changed what the logs
 contain. The Python pipeline handles old and new logs alike. `index.html`
 reads current logs only: it takes the pace per stroke from the catches in
 `stroke_flag`, which old logs got from a detector that counted most strokes
-twice, and it refuses a log with the old IMU layout. Convert an old log
-first:
+twice, and it refuses a log with the old IMU layout.
 
-```bash
-python -m analysis_pipeline.convert_old_log --input rowing_log003.csv --output rowing_log003_current.csv
-```
-
-`convert_old_log.py` un-shifts the IMU columns, sets `stroke_flag` and `spm`
-from the firmware's own SPM detector (replayed as in `convert_spm_gyro.py`),
-and drops the `S` rows. It needs the firmware repo alongside this one. Run on
-`rowing_log006`, a current log, it gives back the board's file unchanged,
-catch for catch.
+The software is in beta and keeps no backward compatibility. The old logs
+(`rowing_log003`, `rowing_log005` and this repo's `rowing_log.csv`) were
+converted once, on 23/10/2026, by a script since deleted (`convert_old_log.py`,
+in commit `e42ce72`): IMU columns un-shifted, `stroke_flag` and `spm` from the
+firmware's SPM detector, `S` rows dropped. `rowing_log.csv` was recorded with
+the board tilted the other way (gravity +0.46 g on Y, against −0.6 g in
+003/005), so its catches were found along (0, 0.875, −0.485), not
+`SPM_AXIS_WEIGHTS`; replaying its SPM needs `--axis-weights 0,0.875,-0.485`.
 
 - **Pace per stroke (`index.html`).** At 5 Hz the GPS speed shows the boat
   surging within every stroke, and pace from 0.2 s position steps was mostly

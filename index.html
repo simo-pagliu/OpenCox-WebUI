@@ -1447,8 +1447,7 @@ a { color: var(--accent); }
 
             if (isShiftedLayout(layoutSample)) {
                 throw new Error('This log comes from firmware before the October 2026 fixes, '
-                    + 'and its strokes can\'t be read as they are. Convert it first with '
-                    + 'analysis_pipeline/convert_old_log.py (see the README, "Log versions").');
+                    + 'which this page no longer reads (see the README, "Log versions").');
             }
 
             rawPoints.sort((a, b) => (a.time - b.time) || (a.index - b.index));
