@@ -14,16 +14,30 @@ Part of [OpenCox](https://github.com/simo-pagliu/OpenCox):
 
 ```
 .
-├── index.html              # The web page: everything runs in the browser
-└── Dockerfile, nginx.conf  # Serve index.html (tools.pagliuca.net)
+├── index.html              # Markup only
+├── css/app.css             # Styles
+├── js/                     # Scripts, loaded by index.html in this order:
+│   ├── util.js             #   helpers: debounce, formatting, median
+│   ├── state.js            #   shared state, chart theme
+│   ├── log.js              #   CSV parsing, strokes, stats for a stretch
+│   ├── charts.js           #   pace & stroke rate profile, selection chart
+│   ├── stats.js            #   stats box, distributions
+│   ├── map.js              #   map, pace/SPM colour layers, legend
+│   ├── selection.js        #   selecting a stretch, auto re-analysis
+│   └── app.js              #   opening a file, startup, control wiring
+├── vendor/                 # Leaflet 1.9.4, Chart.js 4.4.0 (unmodified)
+└── Dockerfile, nginx.conf  # Serve the page (tools.pagliuca.net)
 ```
 
-## Web page (`index.html`)
+## Web page
 
-A self-contained page: open a log and it shows the track on a map, pace and
-stroke rate along the session, and stats for the whole session or a selected
-stretch. Everything runs client-side (no upload, no backend), with Leaflet
-and Chart.js inlined. Open the file in a browser, or serve it:
+Open a log and the page shows the track on a map, pace and stroke rate along
+the session, and stats for the whole session or a selected stretch.
+Everything runs client-side (no upload, no backend, no CDN). There is no
+build step: the scripts are plain scripts sharing their globals, not ES
+modules, so the page also works opened straight from disk. Their order in
+`index.html` matters, since at load time each uses what the ones before it
+define. Open `index.html` in a browser, or serve it:
 
 ```bash
 docker build -t open-cox .
