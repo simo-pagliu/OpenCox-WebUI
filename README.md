@@ -1,14 +1,13 @@
 # OpenCox UI
 
-Web page and analysis tools for OpenCox rowing telemetry. Reads the CSV logs
-recorded on the boat and turns them into distance, speed, pace and stroke-rate
-analysis.
+Web page for OpenCox rowing telemetry. Reads the CSV logs recorded on the
+boat and turns them into distance, speed, pace and stroke-rate analysis.
 
 Part of [OpenCox](https://github.com/simo-pagliu/OpenCox):
 
 | Repo | Contents |
 |------|----------|
-| **OpenCoxUI** (this one) | Web page and analysis tools |
+| **OpenCoxUI** (this one) | Web page |
 | [OpenCox-RP2350](https://github.com/simo-pagliu/OpenCox-RP2350) | Pico 2 W firmware that records the logs |
 
 ## Layout
@@ -16,11 +15,7 @@ Part of [OpenCox](https://github.com/simo-pagliu/OpenCox):
 ```
 .
 ├── index.html              # The web page: everything runs in the browser
-├── Dockerfile, nginx.conf  # Serve index.html (tools.pagliuca.net)
-└── analysis_pipeline/
-    ├── gps_analysis.py           # Distance, speed, pace and pauses from GPS points
-    ├── process_csv.py            # CLI: load a log, exclude regions, write CSVs, print stats
-    └── accelerometer_analysis.py # Interactive accelerometer magnitude viewer
+└── Dockerfile, nginx.conf  # Serve index.html (tools.pagliuca.net)
 ```
 
 ## Web page (`index.html`)
@@ -68,33 +63,7 @@ How it reads a log:
   second. Distance comes from consecutive points, and over 0.2 s steps the
   position jitter of every fix adds up, so only points at least ~1 s apart
   are kept (`MIN_GPS_POINT_SPACING_MS`), the same steps the firmware uses for
-  its own distance. `process_csv.py` uses the same rule.
-
-## Analysis tools (`analysis_pipeline/`)
-
-`gps_analysis.py` and `process_csv.py` use the Python standard library
-only; `accelerometer_analysis.py` needs numpy, scipy and matplotlib.
-
-```python
-from analysis_pipeline.gps_analysis import analyze_gps
-
-result = analyze_gps(lats, lons, times_ms)  # pauses: speed < 1.5 m/s
-print(result['total_distance'], result['avg_pace'])
-```
-
-```bash
-# Write output/gps_data.csv and output/accel_data.csv and print distance,
-# time, pace and pause stats; --exclude drops index ranges
-python -m analysis_pipeline.process_csv --csv rowing_log006.csv --exclude "0-1000,5000-10000"
-
-# Plot the accelerometer magnitude and drag to analyse a range
-python -m analysis_pipeline.accelerometer_analysis --csv rowing_log006.csv
-```
-
-Known limits of `process_csv.py`: it prints pace from the ~1 s position
-steps, not per stroke like the web page; and `--exclude` applies the same
-index ranges to the G points (1 per second) and to the A rows (100 per
-second) separately, so they don't mark the same stretch in the two files.
+  its own distance.
 
 ## Logs
 

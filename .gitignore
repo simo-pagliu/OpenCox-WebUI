@@ -3,8 +3,6 @@ __pycache__/
 .venv/
 venv/
 
-output/
-/test_data
 *.csv
 .claude/settings.json
 
