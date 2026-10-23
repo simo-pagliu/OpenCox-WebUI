@@ -135,4 +135,14 @@ before it define.
 
 ## License
 
-MIT
+OpenCox UI is source-available under the
+[PolyForm Noncommercial License 1.0.0](LICENSE.md). You may use, study,
+change and share it for any noncommercial purpose (personal use, hobby
+projects, research, teaching, clubs and other noncommercial organisations),
+as long as the license and its `Required Notice` line come with any copy you
+pass on. Commercial use is not covered by this license: to use OpenCox
+commercially, ask the author for permission.
+
+The libraries in `vendor/` keep their own licenses:
+[Leaflet](vendor/leaflet-1.9.4/LICENSE) (BSD 2-Clause) and
+[Chart.js](vendor/chart.js-4.4.0/LICENSE.md) (MIT).
