@@ -165,7 +165,19 @@ Output CSVs:
 ## Log versions
 
 Firmware changes in OpenCox-RP2350 (October 2026) changed what the logs
-contain. All the code here handles old and new logs alike.
+contain. The Python pipeline handles old and new logs alike. An old log can
+also be brought up to the current format, catch flags included (old logs got
+`stroke_flag` from a detector that counted most strokes twice):
+
+```bash
+python -m analysis_pipeline.convert_old_log --input rowing_log003.csv --output rowing_log003_current.csv
+```
+
+`convert_old_log.py` un-shifts the IMU columns, sets `stroke_flag` and `spm`
+from the firmware's own SPM detector (replayed as in `convert_spm_gyro.py`),
+and drops the `S` rows. It needs the firmware repo alongside this one. Run on
+`rowing_log006`, a current log, it gives back the board's file unchanged,
+catch for catch.
 
 - **G rows at 5 Hz.** The firmware now logs every GPS fix, 5 per second.
   Distance and pace are computed from consecutive points, and over 0.2 s
