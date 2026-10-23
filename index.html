@@ -10,7 +10,10 @@
 </head>
 <body>
 <header class="topbar">
-    <div class="hub-link"><a href="/#tools">&larr; All tools</a></div>
+    <!-- Shown when config.js sets homeUrl -->
+    <a class="home-button" id="homeButton" href="/" aria-label="Home" title="Home" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 12h3v8h6v-6h2v6h6v-8h3z"/></svg>
+    </a>
     <!-- Only shown once a file is loaded: the one way back to pick a different file -->
     <div class="file-bar" id="changeFileBar" style="display: none;">
         <span class="brand">OpenCox</span>
@@ -166,9 +169,11 @@
             </div>
         </section>
     </main>
-<footer class="toolbox-footer">Part of the Tools section on simone.pagliuca.net.</footer>
+<!-- Filled from config.js: an optional message and the link to the source -->
+<footer class="page-footer" id="pageFooter" hidden></footer>
 <script src="vendor/leaflet-1.9.4/leaflet.js"></script>
 <script src="vendor/chart.js-4.4.0/chart.umd.js"></script>
+<script src="config.js"></script>
 <!-- The app's scripts share their globals. At load time each one only uses
      what the scripts before it define, so the order matters. -->
 <script src="js/util.js"></script>

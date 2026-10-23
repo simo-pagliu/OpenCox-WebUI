@@ -35,9 +35,9 @@ installation is needed, and the page also works opened straight from disk.
 
 ## Deployment
 
-The page is static files: `index.html`, `css/`, `js/` and `vendor/`. Copy
-them to any web server or static hosting. All paths are relative, so it can
-be served from a sub-folder.
+The page is static files: `index.html`, `config.js`, `css/`, `js/` and
+`vendor/`. Copy them to any web server or static hosting. All paths are
+relative, so it can be served from a sub-folder.
 
 A Docker image with nginx is included:
 
@@ -48,6 +48,46 @@ docker run --rm -p 8080:80 opencox-ui
 
 Then open <http://localhost:8080>. Behind a reverse proxy, point it at the
 container's port 80.
+
+## Configuration
+
+A deployment can add a round home button at the top left, linking back to
+the site that hosts the page, and a message in the footer. The footer also
+links to this repository. The settings are in `config.js`:
+
+| `config.js` | Environment variable | Default | Effect |
+|-------------|----------------------|---------|--------|
+| `homeUrl` | `OPENCOX_HOME_URL` | empty | Shows the home button, linking to this URL |
+| `footerText` | `OPENCOX_FOOTER_TEXT` | empty | Message at the start of the footer |
+| `footerUrl` | `OPENCOX_FOOTER_URL` | empty | Makes the footer message a link |
+| `repoUrl` | `OPENCOX_REPO_URL` | this repository | "Source code" link in the footer; empty hides it |
+
+With the static files, edit `config.js`. With the Docker image, set the
+environment variables instead: the container rewrites `config.js` from them
+at start-up. A variable that is not set keeps the default; one set to an
+empty value clears the setting.
+
+```bash
+docker run --rm -p 8080:80 \
+  -e OPENCOX_HOME_URL=https://example.org/ \
+  -e OPENCOX_FOOTER_TEXT="Hosted by Example Rowing Club" \
+  -e OPENCOX_FOOTER_URL=https://example.org/ \
+  opencox-ui
+```
+
+Or in a Compose file:
+
+```yaml
+services:
+  opencox-ui:
+    build: .
+    ports:
+      - "8080:80"
+    environment:
+      OPENCOX_HOME_URL: "https://example.org/"
+      OPENCOX_FOOTER_TEXT: "Hosted by Example Rowing Club"
+      OPENCOX_FOOTER_URL: "https://example.org/"
+```
 
 ## How the numbers are computed
 
@@ -72,6 +112,7 @@ The log format is described in the
 ```
 .
 ├── index.html              # Markup
+├── config.js               # Deployment settings (see Configuration)
 ├── css/app.css             # Styles
 ├── js/                     # Scripts, loaded by index.html in this order:
 │   ├── util.js             #   helpers: debounce, formatting, median
@@ -83,7 +124,8 @@ The log format is described in the
 │   ├── selection.js        #   selecting a stretch
 │   └── app.js              #   opening a file, startup
 ├── vendor/                 # Leaflet 1.9.4, Chart.js 4.4.0
-└── Dockerfile, nginx.conf  # Container image
+├── Dockerfile, nginx.conf  # Container image
+└── docker/                 # Container start-up script that writes config.js
 ```
 
 The scripts are plain scripts that share their globals, not ES modules, so

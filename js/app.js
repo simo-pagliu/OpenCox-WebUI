@@ -155,6 +155,46 @@ function bindControls() {
     });
 }
 
-// Start at the landing/file-picker state, with the controls wired up.
+// The deployment's settings from config.js: the home button and the footer.
+// A missing or empty setting leaves that part out.
+function applyConfig() {
+    const config = window.OPENCOX_CONFIG || {};
+    if (config.homeUrl) {
+        const home = document.getElementById('homeButton');
+        home.href = config.homeUrl;
+        home.hidden = false;
+    }
+
+    const parts = [];
+    if (config.footerText) {
+        parts.push(footerItem(config.footerText, config.footerUrl));
+    }
+    if (config.repoUrl) {
+        parts.push(footerItem('Source code', config.repoUrl));
+    }
+    const footer = document.getElementById('pageFooter');
+    parts.forEach((part, i) => {
+        if (i > 0) {
+            footer.append(' · ');
+        }
+        footer.append(part);
+    });
+    footer.hidden = parts.length === 0;
+}
+
+// Footer text, as a link when it has a URL.
+function footerItem(text, url) {
+    if (!url) {
+        return text;
+    }
+    const link = document.createElement('a');
+    link.href = url;
+    link.textContent = text;
+    return link;
+}
+
+// Start at the landing/file-picker state, with the deployment's settings
+// applied and the controls wired up.
+applyConfig();
 bindControls();
 setAppState('empty');
