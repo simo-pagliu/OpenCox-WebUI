@@ -165,9 +165,11 @@ Output CSVs:
 ## Log versions
 
 Firmware changes in OpenCox-RP2350 (October 2026) changed what the logs
-contain. The Python pipeline handles old and new logs alike. An old log can
-also be brought up to the current format, catch flags included (old logs got
-`stroke_flag` from a detector that counted most strokes twice):
+contain. The Python pipeline handles old and new logs alike. `index.html`
+reads current logs only: it takes the pace per stroke from the catches in
+`stroke_flag`, which old logs got from a detector that counted most strokes
+twice, and it refuses a log with the old IMU layout. Convert an old log
+first:
 
 ```bash
 python -m analysis_pipeline.convert_old_log --input rowing_log003.csv --output rowing_log003_current.csv
@@ -179,9 +181,17 @@ and drops the `S` rows. It needs the firmware repo alongside this one. Run on
 `rowing_log006`, a current log, it gives back the board's file unchanged,
 catch for catch.
 
+- **Pace per stroke (`index.html`).** At 5 Hz the GPS speed shows the boat
+  surging within every stroke, and pace from 0.2 s position steps was mostly
+  position jitter. The pace is now the mean of the GPS speed field from one
+  catch to the next (`buildStrokes`), over every fix: one value per stroke on
+  the charts, the map colors, the distribution and the pace/speed stats. The
+  average pace stays moving distance / moving time. Strokes are limited like
+  the firmware's SPM detector (1.2–4.3 s); a longer gap is a pause or a
+  missed catch, and leaves a gap in the charts.
 - **G rows at 5 Hz.** The firmware now logs every GPS fix, 5 per second.
-  Distance and pace are computed from consecutive points, and over 0.2 s
-  steps the position jitter of every fix adds up. So all three loaders
+  Distance is computed from consecutive points, and over 0.2 s steps the
+  position jitter of every fix adds up. So all three loaders
   (`index.html`, `web_app/app.py`, `analysis_pipeline/process_csv.py`) keep
   only points at least ~1 s apart (`MIN_GPS_POINT_SPACING_MS`), the same
   steps the firmware uses for its own distance. 1 Hz logs keep every point.

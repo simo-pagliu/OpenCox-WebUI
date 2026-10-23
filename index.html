@@ -1270,7 +1270,12 @@ a { color: var(--accent); }
         let totalTime = 0;
         let cumulativeDistances = [];
         let cumulativeTimes = [];
-        let allPaces = [];
+        // Pace is per stroke: the mean GPS speed from one catch to the next.
+        // allStrokes holds them on the session's axes (see placeStrokes);
+        // segmentPaces[i] is the pace of the stroke that track segment
+        // i -> i + 1 falls in, 0 outside any stroke (map colors).
+        let allStrokes = [];
+        let segmentPaces = [];
 
         // Chart references
         let paceProfileChart = null;
@@ -1332,11 +1337,20 @@ a { color: var(--accent); }
         const DEFAULT_PAUSE_THRESHOLD = 1.5;
         const MAX_GPS_POINT_SPEED_MPS = 15.0;
         // The firmware logs a G row per fix, at 5 Hz since October 2026.
-        // Distance and pace come from consecutive points, and over 0.2 s
-        // steps the position jitter of every fix adds up, so only points at
-        // least ~1 s apart are kept (50 ms of slack for 0.999 s gaps). 1 Hz
-        // logs keep every point. Same rule as the Python loaders.
+        // Distance comes from consecutive points, and over 0.2 s steps the
+        // position jitter of every fix adds up, so only points at least ~1 s
+        // apart are kept (50 ms of slack for 0.999 s gaps). 1 Hz logs keep
+        // every point. Same rule as the Python loaders. Pace doesn't use
+        // these points: it comes from every fix's speed, per stroke.
         const MIN_GPS_POINT_SPACING_MS = 950.0;
+        // Stroke limits of the firmware's SPM detector (main.py: SPM_MAX 50,
+        // MIN_SPM 14). A catch-to-catch gap outside them is not one stroke:
+        // a pause, or a catch the detector missed.
+        const MIN_STROKE_MS = Math.floor(60000 / 50);
+        const MAX_STROKE_MS = Math.floor(60000 / 14);
+        // Old logs: see isShiftedLayout(). Every 100th A row is plenty.
+        const LAYOUT_SAMPLE_EVERY = 100;
+        const GYRO_TO_G = 131.0 / 16384.0; // a value logged as deg/s, back to g
 
         function parseCsvLine(line) {
             const fields = [];
@@ -1368,10 +1382,11 @@ a { color: var(--accent); }
             return fields;
         }
 
-        // Parses the mixed Pico log CSV and returns the ordered, filtered GPS
-        // points used by the map/charts — same validation and filtering as
-        // load_gps_points() in the original Flask app.
-        function loadGpsPointsFromCsvText(text) {
+        // Parses the mixed Pico log CSV. Returns {points, strokes}: the
+        // ordered, filtered GPS points used by the map/charts (same validation
+        // and filtering as load_gps_points() in the original Flask app), and
+        // the strokes from the A rows' catches (see buildStrokes).
+        function loadLogFromCsvText(text) {
             const lines = text.split(/\r\n|\r|\n/).filter((line, i, arr) => !(i === arr.length - 1 && line === ''));
             if (lines.length === 0) {
                 throw new Error('Empty CSV file.');
@@ -1383,12 +1398,25 @@ a { color: var(--accent); }
             }
 
             const rawPoints = [];
+            const catchUptimes = [];
+            const layoutSample = {logged: [], moved: []};
+            let aRowCount = 0;
             for (let rowIndex = 0; rowIndex < lines.length - 1; rowIndex++) {
                 const fields = parseCsvLine(lines[rowIndex + 1]);
                 const row = {};
                 MIXED_HEADER.forEach((name, i) => { row[name] = fields[i]; });
 
-                if ((row.record_type || '').trim().toUpperCase() !== 'G') {
+                const recordType = (row.record_type || '').trim().toUpperCase();
+                if (recordType === 'A') {
+                    if ((row.stroke_flag || '').trim() === '1') {
+                        catchUptimes.push(parseFloat(row.uptime_ms));
+                    }
+                    if (aRowCount++ % LAYOUT_SAMPLE_EVERY === 0) {
+                        sampleLayout(row, layoutSample);
+                    }
+                    continue;
+                }
+                if (recordType !== 'G') {
                     continue;
                 }
 
@@ -1417,7 +1445,14 @@ a { color: var(--accent); }
                 });
             }
 
+            if (isShiftedLayout(layoutSample)) {
+                throw new Error('This log comes from firmware before the October 2026 fixes, '
+                    + 'and its strokes can\'t be read as they are. Convert it first with '
+                    + 'analysis_pipeline/convert_old_log.py (see the README, "Log versions").');
+            }
+
             rawPoints.sort((a, b) => (a.time - b.time) || (a.index - b.index));
+            const strokes = buildStrokes(rawPoints, catchUptimes);
 
             const orderedPoints = [];
             for (const point of rawPoints) {
@@ -1445,7 +1480,84 @@ a { color: var(--accent); }
                 orderedPoints.push(point);
             }
 
-            return orderedPoints;
+            return {points: orderedPoints, strokes};
+        }
+
+        // Logs from before the October 2026 firmware fixes had the IMU
+        // columns shifted by a FIFO overflow, and their stroke_flag came from
+        // a detector that counted most strokes twice. Gravity gives them
+        // away: the logged accelerometer reads ~0.1 g instead of ~1 g, while
+        // accel_z, gyro_x and gyro_y (back in g) make the ~1 g. Same test as
+        // analysis_pipeline/imu_layout.is_shifted_layout().
+        function sampleLayout(row, sample) {
+            const [ax, ay, az, gx, gy] = ['accel_x', 'accel_y', 'accel_z', 'gyro_x', 'gyro_y']
+                .map(name => parseFloat(row[name]) || 0);
+            sample.logged.push(Math.sqrt(ax * ax + ay * ay + az * az));
+            sample.moved.push(Math.sqrt(az * az + (gx * GYRO_TO_G) ** 2 + (gy * GYRO_TO_G) ** 2));
+        }
+
+        function isShiftedLayout(sample) {
+            if (!sample.logged.length) {
+                return false;
+            }
+            const moved = median(sample.moved);
+            return median(sample.logged) < 0.5 && moved > 0.8 && moved < 1.2;
+        }
+
+        // One stroke per pair of consecutive catches (A rows' stroke_flag)
+        // no further apart than the firmware's stroke limits: the mean of the
+        // GPS speed field over the fixes after the first catch, up to the
+        // second. Every fix counts, not just the ~1 s points: a whole stroke
+        // averages out the surge within it, and the speed field is far less
+        // noisy than position steps. Returns [{startTime, endTime, speed,
+        // pace}] in GPS ms, oldest first.
+        function buildStrokes(fixes, catchUptimes) {
+            if (fixes.length < 2 || catchUptimes.length < 2) {
+                return [];
+            }
+            // A catch's time on the GPS clock, between the G rows around it.
+            const byUptime = fixes.slice().sort((a, b) => a.uptime_ms - b.uptime_ms);
+            const gpsTimeAt = (uptimeMs) => {
+                let lo = 0;
+                let hi = byUptime.length - 1;
+                if (uptimeMs <= byUptime[lo].uptime_ms) return byUptime[lo].time;
+                if (uptimeMs >= byUptime[hi].uptime_ms) return byUptime[hi].time;
+                while (hi - lo > 1) {
+                    const mid = (lo + hi) >> 1;
+                    if (byUptime[mid].uptime_ms <= uptimeMs) lo = mid; else hi = mid;
+                }
+                const a = byUptime[lo];
+                const b = byUptime[hi];
+                const span = b.uptime_ms - a.uptime_ms;
+                return span > 0 ? a.time + (b.time - a.time) * (uptimeMs - a.uptime_ms) / span : a.time;
+            };
+            const catchTimes = catchUptimes.map(gpsTimeAt);
+
+            const strokes = [];
+            let first = 0; // first fix after the current stroke's start
+            for (let k = 0; k + 1 < catchUptimes.length; k++) {
+                const durationMs = catchUptimes[k + 1] - catchUptimes[k];
+                if (durationMs < MIN_STROKE_MS || durationMs > MAX_STROKE_MS) {
+                    continue;
+                }
+                const start = catchTimes[k];
+                const end = catchTimes[k + 1];
+                while (first < fixes.length && fixes[first].time <= start) {
+                    first++;
+                }
+                let sum = 0;
+                let count = 0;
+                for (let i = first; i < fixes.length && fixes[i].time <= end; i++) {
+                    sum += fixes[i].speed_mps;
+                    count++;
+                }
+                if (count === 0 || sum <= 0) {
+                    continue;
+                }
+                const speed = sum / count;
+                strokes.push({startTime: start, endTime: end, speed, pace: 500.0 / speed});
+            }
+            return strokes;
         }
 
         function median(values) {
@@ -1466,10 +1578,12 @@ a { color: var(--accent); }
             return sorted[f] * (c - k) + sorted[c] * (k - f);
         }
 
-        // Direct port of analyze_section() from web_app/app.py: computes full
-        // statistics (distance, pace, SPM, pauses, percentiles) for a range of
-        // GPS points. Used both for the full-track stats (startIdx=0,
-        // endIdx=points.length-1) and for the current chart selection.
+        // Started as a port of analyze_section() from web_app/app.py: computes
+        // full statistics (distance, pace, SPM, pauses, percentiles) for a
+        // range of GPS points. Used both for the full-track stats (startIdx=0,
+        // endIdx=points.length-1) and for the current chart selection. Unlike
+        // app.py, pace and speed (min/median/max, percentiles, distribution)
+        // are per stroke; the average is still moving distance / moving time.
         function analyzeSection(points, startIdx, endIdx, pauseThreshold) {
             if (pauseThreshold === null || pauseThreshold === undefined) {
                 pauseThreshold = DEFAULT_PAUSE_THRESHOLD;
@@ -1485,8 +1599,6 @@ a { color: var(--accent); }
 
             let totalDistance = 0.0;
             let movingDistance = 0.0;
-            const speeds = [];
-            const paces = [];
             const spms = [];
             const cumulativeDistances = [0.0];
             const movingDistances = [0.0];
@@ -1499,14 +1611,9 @@ a { color: var(--accent); }
                 totalDistance += dist;
                 cumulativeDistances.push(totalDistance);
 
+                // Only tells pauses from rowing; pace and speed come per stroke.
                 const timeDiff = (p2.time - p1.time) / 1000.0;
-                let speed = 0.0, pace = 0.0;
-                if (timeDiff > 0) {
-                    speed = dist / timeDiff;
-                    pace = speed > 0 ? 500.0 / speed : 0.0;
-                }
-                speeds.push(speed);
-                paces.push(pace);
+                const speed = timeDiff > 0 ? dist / timeDiff : 0.0;
 
                 if (pauseThreshold !== null && speed < pauseThreshold) {
                     isPause.push(true);
@@ -1547,6 +1654,14 @@ a { color: var(--accent); }
             const pausePercentage = totalTime > 0 ? ((totalTime - movingTime) / totalTime) * 100.0 : 0.0;
             const avgSpeed = movingTime > 0 ? movingDistance / movingTime : 0.0;
             const avgPace = avgSpeed > 0 ? 500.0 / avgSpeed : 0.0;
+
+            // The strokes whose middle falls in the section (points are
+            // gpsPoints, the time base of allStrokes).
+            const fromS = (sectionPoints[0].time - points[0].time) / 1000.0;
+            const toS = (sectionPoints[sectionPoints.length - 1].time - points[0].time) / 1000.0;
+            const sectionStrokes = allStrokes.filter(s => s.midS >= fromS && s.midS <= toS);
+            const speeds = sectionStrokes.map(s => s.speed);
+            const paces = sectionStrokes.map(s => s.pace);
 
             const validSpeeds = speeds.filter(s => s > 0);
             const validPaces = paces.filter(p => p > 0);
@@ -1609,9 +1724,10 @@ a { color: var(--accent); }
             reader.onload = () => {
                 resetLoadedData();
                 try {
-                    const points = loadGpsPointsFromCsvText(reader.result);
-                    gpsPoints = points;
+                    const log = loadLogFromCsvText(reader.result);
+                    gpsPoints = log.points;
                     calculateCumulativeData();
+                    placeStrokes(log.strokes);
 
                     const statusEl = document.getElementById('current-file-status');
                     if (statusEl) {
@@ -1675,6 +1791,8 @@ a { color: var(--accent); }
                 }
             });
             paceProfileChart = null;
+            allStrokes = [];
+            segmentPaces = [];
             window.fullTrackStats = null;
             document.getElementById('layer-dropdown').value = 'track';
             hideLegend();
@@ -1711,7 +1829,6 @@ a { color: var(--accent); }
         function calculateCumulativeData() {
             cumulativeDistances = [0];
             cumulativeTimes = [0];
-            allPaces = [];
             totalDistance = 0;
             totalTime = 0;
             
@@ -1733,20 +1850,67 @@ a { color: var(--accent); }
                 const timeDiff = (p2.time - p1.time) / 1000.0; // seconds
                 totalTime += timeDiff;
                 cumulativeTimes.push(cumulativeTimes[cumulativeTimes.length - 1] + timeDiff);
-                
-                // Calculate pace (seconds per 500m)
-                if (dist > 0 && timeDiff > 0) {
-                    const speed = dist / timeDiff;
-                    const pace = 500.0 / speed;
-                    allPaces.push(pace);
-                } else {
-                    allPaces.push(0);
-                }
             }
-            
+
             // Add last point
-            cumulativeTimes.push(cumulativeTimes[cumulativeTimes.length - 1] + 
+            cumulativeTimes.push(cumulativeTimes[cumulativeTimes.length - 1] +
                 (gpsPoints[gpsPoints.length - 1].time - gpsPoints[gpsPoints.length - 2].time) / 1000.0);
+        }
+
+        // Puts each stroke on the session's axes: seconds since the first
+        // point (cumulativeTimes) and meters along the track at its middle.
+        // Also gives every track segment the pace of the stroke its middle
+        // falls in, for the map.
+        function placeStrokes(strokes) {
+            allStrokes = [];
+            segmentPaces = [];
+            if (gpsPoints.length < 2) {
+                return;
+            }
+            const t0 = gpsPoints[0].time;
+            allStrokes = strokes.map((stroke, k) => {
+                const startS = (stroke.startTime - t0) / 1000.0;
+                const endS = (stroke.endTime - t0) / 1000.0;
+                const midS = (startS + endS) / 2;
+                return {
+                    startS, endS, midS,
+                    x: distanceAtTime(midS),
+                    speed: stroke.speed,
+                    pace: stroke.pace,
+                    // false after a pause or a missed catch: the charts break the line there
+                    followsPrevious: k > 0 && strokes[k - 1].endTime === stroke.startTime
+                };
+            });
+
+            let k = 0;
+            for (let i = 0; i < gpsPoints.length - 1; i++) {
+                const mid = (cumulativeTimes[i] + cumulativeTimes[i + 1]) / 2;
+                while (k < allStrokes.length && allStrokes[k].endS <= mid) {
+                    k++;
+                }
+                const inStroke = k < allStrokes.length && allStrokes[k].startS <= mid;
+                segmentPaces.push(inStroke ? allStrokes[k].pace : 0);
+            }
+        }
+
+        // Pace per stroke as chart points at each stroke's middle, for the
+        // strokes between fromX and toX meters. A null point breaks the line
+        // where strokes don't follow on and where the pace is off the axis.
+        function strokePaceSeries(fromX, toX) {
+            const series = [];
+            allStrokes.forEach((stroke) => {
+                if (stroke.x < fromX || stroke.x > toX) {
+                    return;
+                }
+                const onAxis = stroke.pace >= PACE_AXIS_MIN && stroke.pace <= PACE_AXIS_MAX;
+                if (!stroke.followsPrevious || !onAxis) {
+                    series.push({x: stroke.x, y: null, t: stroke.midS});
+                }
+                if (onAxis) {
+                    series.push({x: stroke.x, y: stroke.pace, t: stroke.midS});
+                }
+            });
+            return series;
         }
         
         function haversine(lat1, lon1, lat2, lon2) {
@@ -2279,7 +2443,7 @@ a { color: var(--accent); }
             return {binCenters, percentages};
         }
 
-        function renderDistributionChart(canvasId, values, {min, max, binCount, formatLabel, axisTitle, tickStep}) {
+        function renderDistributionChart(canvasId, values, {min, max, binCount, formatLabel, axisTitle, tickStep, unit = 'samples'}) {
             const canvas = document.getElementById(canvasId);
             if (!canvas) {
                 return;
@@ -2347,7 +2511,7 @@ a { color: var(--accent); }
                         tooltip: {
                             callbacks: {
                                 title: (items) => items.length ? formatLabel(items[0].parsed.x) : '',
-                                label: (item) => item.parsed.y.toFixed(1) + '% of samples'
+                                label: (item) => item.parsed.y.toFixed(1) + '% of ' + unit
                             }
                         }
                     }
@@ -2362,7 +2526,8 @@ a { color: var(--accent); }
                 binCount: 16,
                 tickStep: PACE_TICK_STEP,
                 formatLabel: (v) => formatPaceShort(v),
-                axisTitle: 'Pace (/500m)'
+                axisTitle: 'Pace (/500m)',
+                unit: 'strokes'
             });
 
             const validSpms = (statsData.spms || []).filter(v => v > 0);
@@ -2515,28 +2680,19 @@ a { color: var(--accent); }
             }
 
             const hasSelection = selectionStart !== null && selectionEnd !== null && selectionStart < selectionEnd;
-            const chartPoints = [];
-            if (hasSelection) {
-                for (let i = selectionStart; i < selectionEnd; i++) {
-                    const pace = allPaces[i];
-                    if (pace >= PACE_AXIS_MIN && pace <= PACE_AXIS_MAX) {
-                        chartPoints.push({
-                            x: (cumulativeDistances[i] + cumulativeDistances[i + 1]) / 2,
-                            y: pace,
-                            t: (cumulativeTimes[i] + cumulativeTimes[i + 1]) / 2
-                        });
-                    }
-                }
-            }
+            const chartPoints = hasSelection
+                ? strokePaceSeries(cumulativeDistances[selectionStart], cumulativeDistances[selectionEnd])
+                : [];
+            const hasPace = chartPoints.some(point => point.y !== null);
 
             const emptyHint = document.getElementById('selectionPaceEmpty');
             if (emptyHint) {
-                emptyHint.style.display = chartPoints.length ? 'none' : '';
+                emptyHint.style.display = hasPace ? 'none' : '';
                 emptyHint.textContent = hasSelection
-                    ? 'No moving pace data in this range.'
+                    ? 'No strokes in this range.'
                     : 'Select a range on the profile above to see its pace here.';
             }
-            if (chartPoints.length === 0) {
+            if (!hasPace) {
                 return;
             }
 
@@ -2763,7 +2919,7 @@ a { color: var(--accent); }
         // selection band (rangeSelectorPlugin) spans both.
         function initPaceProfileChart() {
             const canvas = document.getElementById('paceProfileChart');
-            if (!canvas || allPaces.length === 0) {
+            if (!canvas || gpsPoints.length < 2) {
                 return;
             }
 
@@ -2772,18 +2928,8 @@ a { color: var(--accent); }
                 existingChart.destroy();
             }
 
-            // Pace per segment, plotted at the segment's midpoint.
-            const pacePoints = [];
-            for (let i = 0; i < allPaces.length; i++) {
-                const pace = allPaces[i];
-                if (pace >= PACE_AXIS_MIN && pace <= PACE_AXIS_MAX) {
-                    pacePoints.push({
-                        x: (cumulativeDistances[i] + cumulativeDistances[i + 1]) / 2,
-                        y: pace,
-                        t: (cumulativeTimes[i] + cumulativeTimes[i + 1]) / 2
-                    });
-                }
-            }
+            // Pace per stroke, plotted at the stroke's middle.
+            const pacePoints = strokePaceSeries(-Infinity, Infinity);
 
             // SPM as logged at each GPS point. 0 means "no recent strokes
             // detected": leave a gap (null) rather than drawing down to zero.
@@ -2950,7 +3096,6 @@ a { color: var(--accent); }
         const COLOR_RAMP = ['#256abf', '#3987e5', '#6da7ec', '#9ec5f4', '#cde2fb'];
         const COLOR_RAMP_RGB = COLOR_RAMP.map(hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)));
         const NO_DATA_COLOR = '#5c5f66';
-        const PAUSED_SPEED_THRESHOLD = 1.5; // m/s
         // Share of values (at each end) a relative range leaves out, so a few
         // GPS spikes don't stretch the whole scale.
         const RELATIVE_RANGE_PERCENTILE = 5;
@@ -2962,9 +3107,9 @@ a { color: var(--accent); }
             pace: {
                 title: 'Pace (/500m)',
                 absoluteRange: [180, 100], // 3:00 to 1:40
-                noDataLabel: 'Paused',
-                valueAt: (i) => allPaces[i] || 0,
-                hasValue: (pace) => pace > 0 && pace <= 500 / PAUSED_SPEED_THRESHOLD,
+                noDataLabel: 'No strokes',
+                valueAt: (i) => segmentPaces[i] || 0,
+                hasValue: (pace) => pace > 0,
                 // Tenths once the range is narrow enough for whole seconds to repeat
                 formatTick: (pace, span) => formatPaceShort(pace, span < 8 ? 1 : 0),
                 formatTooltip: (pace) => formatPace(pace) + ' /500m'
