@@ -294,11 +294,15 @@ function renderDriveShapeChart() {
                 for (let yb = 0; yb < Y_BINS; yb++) {
                     const c = grid[xb][yb];
                     if (!c) continue;
-                    const alpha = 0.06 + 0.5 * (c / maxCount);
+                    const alpha = 0.10 + 0.65 * (c / maxCount);
                     const px = x.getPixelForValue((xb / X_BINS) * 100);
                     const px2 = x.getPixelForValue(((xb + 1) / X_BINS) * 100);
-                    const py = y.getPixelForValue(Y_MAX - (yb / Y_BINS) * (Y_MAX - Y_MIN));
-                    const py2 = y.getPixelForValue(Y_MAX - ((yb + 1) / Y_BINS) * (Y_MAX - Y_MIN));
+                    // yb indexes value bands ascending (yb=0 is the lowest band):
+                    // map the band's value range to pixels, top edge first.
+                    const vTop = Y_MIN + ((yb + 1) / Y_BINS) * (Y_MAX - Y_MIN);
+                    const vBot = Y_MIN + (yb / Y_BINS) * (Y_MAX - Y_MIN);
+                    const py = y.getPixelForValue(vTop);
+                    const py2 = y.getPixelForValue(vBot);
                     ctx.fillStyle = 'rgba(77, 163, 255, ' + alpha.toFixed(3) + ')';
                     ctx.fillRect(px, py, Math.max(1, px2 - px), Math.max(1, py2 - py));
                 }
