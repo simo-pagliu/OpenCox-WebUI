@@ -42,6 +42,7 @@ function uploadCSVFile(file) {
             gpsPoints = log.points;
             calculateCumulativeData();
             placeStrokes(log.strokes);
+            updateStrokeShapeUI(log.imu);
 
             const statusEl = document.getElementById('current-file-status');
             if (statusEl) {
@@ -98,7 +99,8 @@ function resetLoadedData() {
         map = null;
     }
     mapOverlayLayers = [];
-    ['paceProfileChart', 'selectionPaceChart', 'paceDistributionChart', 'spmDistributionChart'].forEach((id) => {
+    ['paceProfileChart', 'selectionPaceChart', 'paceDistributionChart', 'spmDistributionChart',
+     'entryDurationChart', 'exitDurationChart', 'driveShapeChart'].forEach((id) => {
         const chart = Chart.getChart(id);
         if (chart) {
             chart.destroy();

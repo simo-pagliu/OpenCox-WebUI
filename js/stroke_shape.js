@@ -1,0 +1,351 @@
+// Stroke shape: per-stroke entry/exit transient durations and the drive
+// curve, measured from the A rows (fore-aft acceleration + stroke_flag).
+// The measurement mirrors OpenCox-RP2350 analysis/stroke_measure.py, which
+// dumps the same per-stroke rows as CSV for development checks; keep the
+// two in sync.
+//
+// The functions up to medianProfile() are pure (no DOM, no Chart), so they
+// can be replayed under node against a real log. The render* functions at
+// the bottom are the browser side.
+
+// main.py SPM_AXIS_WEIGHTS, normalised: fore-aft acceleration in g.
+const SHAPE_AXIS_WEIGHTS = (() => {
+    const w = [0.0, 0.766, 0.643];
+    const norm = Math.sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+    return w.map((v) => v / norm);
+})();
+
+const SHAPE_SMOOTH_K = 5;          // samples, like the Python side
+const SHAPE_DIP_WINDOW = [0.35, 0.85];  // catch dip searched in this fraction of the window
+const SHAPE_ENTRY_BAND_G = 0.15;   // catch transient band above the dip
+const SHAPE_EXIT_BAND_G = 0.15;    // exit transient band below the drive peak
+const SHAPE_EXIT_PEAK_WINDOW = 0.30;  // drive peak searched in the last 30% of the window
+const SHAPE_POINTS = 25;            // drive curve sampled at 0,4,...,100% of the drive
+
+// imu = {t, ax, ay, az, flag} parallel arrays collected by loadLogFromCsvText.
+// Returns one record per stroke (consecutive stroke_flag catches within the
+// firmware's stroke limits, monotonically stamped):
+//   {flagMs, catchDipMs, entryStartMs, entryEndMs, entryDurationMs,
+//    exitStartMs, exitEndMs, exitDurationMs,
+//    driveStartMs, driveEndMs, driveDurationMs, shape: [SHAPE_POINTS]}
+// shape is the fore-aft accel over the drive (catch dip -> window end),
+// normalised by the drive's peak |accel|.
+function measureStrokeShapes(imu) {
+    if (!imu || !imu.t.length) {
+        return [];
+    }
+    const W = SHAPE_AXIS_WEIGHTS;
+    const n = imu.t.length;
+    const fa = new Array(n);
+    for (let i = 0; i < n; i++) {
+        fa[i] = W[0] * imu.ax[i] + W[1] * imu.ay[i] + W[2] * imu.az[i];
+    }
+
+    const flagIdx = [];
+    for (let i = 0; i < n; i++) {
+        if (imu.flag[i] === 1) {
+            flagIdx.push(i);
+        }
+    }
+
+    const strokes = [];
+    for (let k = 0; k + 1 < flagIdx.length; k++) {
+        const i0 = flagIdx[k];
+        const i1 = flagIdx[k + 1];
+        const spanMs = imu.t[i1] - imu.t[i0];
+        if (spanMs < MIN_STROKE_MS || spanMs > MAX_STROKE_MS) {
+            continue;
+        }
+        let monotonic = true;
+        for (let i = i0 + 1; i <= i1; i++) {
+            if (imu.t[i] <= imu.t[i - 1]) {
+                monotonic = false;
+                break;
+            }
+        }
+        if (!monotonic) {
+            continue;
+        }
+
+        const m = i1 - i0 + 1;
+        // Smoothed, median-detrended fore-aft accel over the window.
+        const s = new Array(m);
+        let med = 0;
+        {
+            const raw = new Array(m);
+            for (let i = 0; i < m; i++) {
+                raw[i] = fa[i0 + i];
+            }
+            const sorted = raw.slice().sort((a, b) => a - b);
+            med = sorted[m >> 1];
+            const half = SHAPE_SMOOTH_K >> 1;
+            for (let i = 0; i < m; i++) {
+                let sum = 0;
+                for (let j = -half; j <= half; j++) {
+                    const idx = Math.min(m - 1, Math.max(0, i + j));
+                    sum += raw[idx];
+                }
+                s[i] = sum / SHAPE_SMOOTH_K - med;
+            }
+        }
+
+        const dipLo = Math.floor(SHAPE_DIP_WINDOW[0] * m);
+        const dipHi = Math.min(m - 1, Math.floor(SHAPE_DIP_WINDOW[1] * m));
+        let dip = dipLo;
+        for (let i = dipLo + 1; i <= dipHi; i++) {
+            if (s[i] < s[dip]) dip = i;
+        }
+
+        let lo = dip;
+        while (lo > 0 && s[lo] < s[dip] + SHAPE_ENTRY_BAND_G) lo--;
+        let hi = dip;
+        while (hi < m - 1 && s[hi] < s[dip] + SHAPE_ENTRY_BAND_G) hi++;
+
+        const pk0 = m - Math.floor(SHAPE_EXIT_PEAK_WINDOW * m);
+        let pk = pk0;
+        for (let i = pk0 + 1; i < m; i++) {
+            if (s[i] > s[pk]) pk = i;
+        }
+        let lo2 = pk;
+        while (lo2 > 0 && s[lo2] > s[pk] - SHAPE_EXIT_BAND_G) lo2--;
+        let hi2 = pk;
+        while (hi2 < m - 1 && s[hi2] > s[pk] - SHAPE_EXIT_BAND_G) hi2++;
+
+        // Drive curve: catch dip to window end, normalised by peak |accel|.
+        const driveLen = m - dip;
+        let peak = 1e-9;
+        for (let i = dip; i < m; i++) {
+            peak = Math.max(peak, Math.abs(s[i]));
+        }
+        const shape = new Array(SHAPE_POINTS);
+        for (let p = 0; p < SHAPE_POINTS; p++) {
+            const g = (p / (SHAPE_POINTS - 1)) * (driveLen - 1);
+            const g0 = Math.floor(g);
+            const g1 = Math.min(driveLen - 1, g0 + 1);
+            const frac = g - g0;
+            shape[p] = ((s[dip + g0] * (1 - frac) + s[dip + g1] * frac) / peak);
+        }
+
+        strokes.push({
+            flagMs: imu.t[i0],
+            catchDipMs: imu.t[i0 + dip],
+            entryStartMs: imu.t[i0 + lo],
+            entryEndMs: imu.t[i0 + hi],
+            entryDurationMs: imu.t[i0 + hi] - imu.t[i0 + lo],
+            exitStartMs: imu.t[i0 + lo2],
+            exitEndMs: imu.t[i0 + hi2],
+            exitDurationMs: imu.t[i0 + hi2] - imu.t[i0 + lo2],
+            driveStartMs: imu.t[i0 + dip],
+            driveEndMs: imu.t[i1],
+            driveDurationMs: imu.t[i1] - imu.t[i0 + dip],
+            shape
+        });
+    }
+    return strokes;
+}
+
+// Full width at half maximum of a sample, via a histogram: the width between
+// the outermost bins at or above half the peak bin's count.
+function fwhm(values, binCount = 30) {
+    if (!values.length) {
+        return {fwhm: 0, peak: 0, binWidth: 0};
+    }
+    const min = Math.min(...values);
+    const max = Math.max(...values);
+    if (max <= min) {
+        return {fwhm: 0, peak: min, binWidth: 0};
+    }
+    const binWidth = (max - min) / binCount;
+    const counts = new Array(binCount).fill(0);
+    values.forEach((v) => {
+        const idx = Math.min(binCount - 1, Math.floor((v - min) / binWidth));
+        counts[idx]++;
+    });
+    let peakBin = 0;
+    counts.forEach((c, i) => {
+        if (c > counts[peakBin]) peakBin = i;
+    });
+    const half = counts[peakBin] / 2;
+    let left = peakBin;
+    while (left > 0 && counts[left - 1] >= half) left--;
+    let right = peakBin;
+    while (right < binCount - 1 && counts[right + 1] >= half) right++;
+    return {
+        fwhm: (right - left + 1) * binWidth,
+        peak: min + (peakBin + 0.5) * binWidth,
+        binWidth
+    };
+}
+
+// Per-phase median of the drive curves: medianProfile[i] is the median of
+// every stroke's shape[i].
+function medianProfile(strokes) {
+    if (!strokes.length) {
+        return [];
+    }
+    const out = new Array(SHAPE_POINTS);
+    for (let p = 0; p < SHAPE_POINTS; p++) {
+        out[p] = median(strokes.map((s) => s.shape[p]));
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// Browser side: the three stroke-shape charts.
+// ---------------------------------------------------------------------------
+
+let strokeMeasurements = [];
+
+function updateStrokeShapeUI(imu) {
+    strokeMeasurements = measureStrokeShapes(imu);
+    renderDurationChart('entryDurationChart', 'entryFwhm',
+        strokeMeasurements.map((s) => s.entryDurationMs), 'ms');
+    renderDurationChart('exitDurationChart', 'exitFwhm',
+        strokeMeasurements.map((s) => s.exitDurationMs), 'ms');
+    renderDriveShapeChart();
+}
+
+// Histogram of a duration sample with its FWHM in the card's caption.
+function renderDurationChart(canvasId, labelId, values, unit) {
+    const canvas = document.getElementById(canvasId);
+    if (!canvas) {
+        return;
+    }
+    const existing = Chart.getChart(canvasId);
+    if (existing) {
+        existing.destroy();
+    }
+    const label = document.getElementById(labelId);
+    if (!values.length) {
+        if (label) label.textContent = '';
+        return;
+    }
+    const f = fwhm(values);
+    if (label) {
+        label.textContent = 'FWHM ' + Math.round(f.fwhm) + ' ' + unit
+            + ' · median ' + Math.round(median(values)) + ' ' + unit;
+    }
+    const hist = buildHistogram(values, Math.min(...values), Math.max(...values), 30);
+    new Chart(canvas.getContext('2d'), {
+        type: 'bar',
+        data: {
+            labels: hist.binCenters.map((c) => Math.round(c)),
+            datasets: [{
+                data: hist.percentages,
+                backgroundColor: THEME.accentSoft,
+                borderColor: THEME.accent,
+                borderWidth: 1
+            }]
+        },
+        options: {
+            plugins: {legend: {display: false}},
+            scales: {
+                x: {title: {display: true, text: unit}, ticks: {maxTicksLimit: 8}},
+                y: {title: {display: true, text: '% of strokes'}, beginAtZero: true}
+            }
+        }
+    });
+}
+
+// The drive plot: a density shade (opacity = how many strokes' curves pass
+// through each cell) with the median profile as a solid line.
+function renderDriveShapeChart() {
+    const canvas = document.getElementById('driveShapeChart');
+    if (!canvas || !strokeMeasurements.length) {
+        return;
+    }
+    const existing = Chart.getChart('driveShapeChart');
+    if (existing) {
+        existing.destroy();
+    }
+
+    const X_BINS = 50;
+    const Y_MIN = -1.15;
+    const Y_MAX = 1.15;
+    const Y_BINS = 40;
+    const grid = new Array(X_BINS).fill(0).map(() => new Array(Y_BINS).fill(0));
+    strokeMeasurements.forEach((s) => {
+        for (let p = 0; p < SHAPE_POINTS; p++) {
+            const xb = Math.min(X_BINS - 1, Math.floor((p / (SHAPE_POINTS - 1)) * X_BINS));
+            const yb = Math.min(Y_BINS - 1, Math.max(0, Math.floor((s.shape[p] - Y_MIN) / (Y_MAX - Y_MIN) * Y_BINS)));
+            grid[xb][yb]++;
+        }
+    });
+    let maxCount = 1;
+    grid.forEach((col) => col.forEach((c) => { maxCount = Math.max(maxCount, c); }));
+
+    const xs = [];
+    for (let p = 0; p < SHAPE_POINTS; p++) {
+        xs.push((p / (SHAPE_POINTS - 1)) * 100);
+    }
+    const med = medianProfile(strokeMeasurements);
+
+    const densityPlugin = {
+        id: 'driveDensity',
+        beforeDatasetsDraw(chart) {
+            const {ctx, chartArea, scales} = chart;
+            if (!chartArea) return;
+            const x = scales.x;
+            const y = scales.y;
+            const cw = chartArea.right - chartArea.left;
+            const chh = chartArea.bottom - chartArea.top;
+            ctx.save();
+            for (let xb = 0; xb < X_BINS; xb++) {
+                for (let yb = 0; yb < Y_BINS; yb++) {
+                    const c = grid[xb][yb];
+                    if (!c) continue;
+                    const alpha = 0.06 + 0.5 * (c / maxCount);
+                    const px = x.getPixelForValue((xb / X_BINS) * 100);
+                    const px2 = x.getPixelForValue(((xb + 1) / X_BINS) * 100);
+                    const py = y.getPixelForValue(Y_MAX - (yb / Y_BINS) * (Y_MAX - Y_MIN));
+                    const py2 = y.getPixelForValue(Y_MAX - ((yb + 1) / Y_BINS) * (Y_MAX - Y_MIN));
+                    ctx.fillStyle = 'rgba(77, 163, 255, ' + alpha.toFixed(3) + ')';
+                    ctx.fillRect(px, py, Math.max(1, px2 - px), Math.max(1, py2 - py));
+                }
+            }
+            ctx.restore();
+        }
+    };
+
+    new Chart(canvas.getContext('2d'), {
+        type: 'line',
+        data: {
+            labels: xs,
+            datasets: [{
+                label: 'median drive',
+                data: med,
+                borderColor: THEME.highlight,
+                borderWidth: 3,
+                pointRadius: 0,
+                tension: 0.3,
+                fill: false
+            }]
+        },
+        options: {
+            plugins: {
+                legend: {display: false},
+                tooltip: {
+                    callbacks: {
+                        title: (items) => items[0].label + '% of drive',
+                        label: (item) => 'median ' + Number(item.parsed.y).toFixed(2)
+                    }
+                }
+            },
+            scales: {
+                x: {
+                    type: 'linear',
+                    min: 0,
+                    max: 100,
+                    title: {display: true, text: '% of drive (catch to finish)'},
+                    ticks: {maxTicksLimit: 11}
+                },
+                y: {
+                    min: Y_MIN,
+                    max: Y_MAX,
+                    title: {display: true, text: 'fore-aft accel (g, drive-peak normalised)'}
+                }
+            }
+        },
+        plugins: [densityPlugin]
+    });
+}

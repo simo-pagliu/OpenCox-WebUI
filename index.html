@@ -166,6 +166,18 @@
                         <p class="chart-empty" id="selectionPaceEmpty">Select a range on the profile above to see its pace here.</p>
                     </div>
                 </figure>
+                <figure class="panel chart-card">
+                    <figcaption class="chart-card-title">Entry (catch) duration <span class="fwhm-label" id="entryFwhm"></span></figcaption>
+                    <div class="chart-box"><canvas id="entryDurationChart"></canvas></div>
+                </figure>
+                <figure class="panel chart-card">
+                    <figcaption class="chart-card-title">Exit duration <span class="fwhm-label" id="exitFwhm"></span></figcaption>
+                    <div class="chart-box"><canvas id="exitDurationChart"></canvas></div>
+                </figure>
+                <figure class="panel chart-card chart-card-wide">
+                    <figcaption class="chart-card-title">Drive shape — density of strokes with median profile</figcaption>
+                    <div class="chart-box"><canvas id="driveShapeChart"></canvas></div>
+                </figure>
             </div>
         </section>
     </main>
@@ -179,6 +191,7 @@
 <script src="js/util.js"></script>
 <script src="js/state.js"></script>
 <script src="js/log.js"></script>
+<script src="js/stroke_shape.js"></script>
 <script src="js/charts.js"></script>
 <script src="js/stats.js"></script>
 <script src="js/map.js"></script>

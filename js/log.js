@@ -55,9 +55,10 @@ function parseCsvLine(line) {
     return fields;
 }
 
-// Parses the mixed Pico log CSV. Returns {points, strokes}: the
-// ordered, filtered GPS points used by the map/charts, and the
-// strokes from the A rows' catches (see buildStrokes).
+// Parses the mixed Pico log CSV. Returns {points, strokes, imu}: the
+// ordered, filtered GPS points used by the map/charts, the
+// strokes from the A rows' catches (see buildStrokes), and the raw
+// A rows as parallel arrays for the stroke-shape measurements.
 function loadLogFromCsvText(text) {
     const lines = text.split(/\r\n|\r|\n/).filter((line, i, arr) => !(i === arr.length - 1 && line === ''));
     if (lines.length === 0) {
@@ -71,6 +72,9 @@ function loadLogFromCsvText(text) {
 
     const rawPoints = [];
     const catchUptimes = [];
+    // A rows as parallel arrays, for the stroke-shape measurements
+    // (js/stroke_shape.js): timestamps, accel axes and the catch flags.
+    const imu = {t: [], ax: [], ay: [], az: [], flag: []};
     for (let rowIndex = 0; rowIndex < lines.length - 1; rowIndex++) {
         const fields = parseCsvLine(lines[rowIndex + 1]);
         const row = {};
@@ -78,8 +82,16 @@ function loadLogFromCsvText(text) {
 
         const recordType = (row.record_type || '').trim().toUpperCase();
         if (recordType === 'A') {
-            if ((row.stroke_flag || '').trim() === '1') {
-                catchUptimes.push(parseFloat(row.uptime_ms));
+            const uptime = parseFloat(row.uptime_ms);
+            if (isFinite(uptime)) {
+                imu.t.push(uptime);
+                imu.ax.push(parseFloat(row.accel_x) || 0);
+                imu.ay.push(parseFloat(row.accel_y) || 0);
+                imu.az.push(parseFloat(row.accel_z) || 0);
+                imu.flag.push((row.stroke_flag || '').trim() === '1' ? 1 : 0);
+                if (imu.flag[imu.flag.length - 1] === 1) {
+                    catchUptimes.push(uptime);
+                }
             }
             continue;
         }
@@ -141,7 +153,7 @@ function loadLogFromCsvText(text) {
         orderedPoints.push(point);
     }
 
-    return {points: orderedPoints, strokes};
+    return {points: orderedPoints, strokes, imu};
 }
 
 // One stroke per pair of consecutive catches (A rows' stroke_flag)
