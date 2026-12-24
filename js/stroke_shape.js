@@ -24,14 +24,16 @@ const SHAPE_POINTS = 25;            // drive curve sampled at 0,4,...,100% of th
 // imu = {t, ax, ay, az, flag} parallel arrays collected by loadLogFromCsvText.
 // Returns one record per stroke (consecutive stroke_flag catches within the
 // firmware's stroke limits, monotonically stamped):
-//   {flagMs, catchDipMs, catchBeginMs, catchEndMs, catchWidthMs,
+//   {win, flagMs, catchDipMs, catchBeginMs, catchEndMs, catchWidthMs,
 //    exitBeginMs, exitEndMs, exitWidthMs, exitProminenceDps,
-//    driveStartMs, driveEndMs, driveDurationMs, shape: [SHAPE_POINTS]}
+//    driveStartMs, driveEndMs, driveDurationMs, catchIdx, shape: [SHAPE_POINTS]}
 // catch = accel dip transient (width at 50% of dip depth); exit = gyro_z
 // spike just after the flag (width at half prominence). Both widths are
 // representative widths of the transient, not real blade in/out durations.
-// shape is the fore-aft accel over the drive (catch dip -> window end),
-// normalised by the drive's peak |accel|.
+// shape is the fore-aft accel over the whole stroke (this catch dip -> the
+// next stroke's catch dip, i.e. drive + recovery), normalised by the
+// stroke's peak |accel| (the drive peak). Strokes with no valid successor
+// window get no shape.
 function measureStrokeShapes(imu) {
     if (!imu || !imu.t.length) {
         return [];
@@ -48,6 +50,21 @@ function measureStrokeShapes(imu) {
     for (let i = 0; i < n; i++) {
         if (imu.flag[i] === 1) {
             flagIdx.push(i);
+        }
+    }
+
+    // Globally smoothed fore-aft accel, used for the whole-stroke shape
+    // segments (each spans parts of two flag-to-flag windows). The
+    // per-window measurements below keep their own clamped smoothing.
+    const gfa = new Array(n);
+    {
+        const half = SHAPE_SMOOTH_K >> 1;
+        for (let i = 0; i < n; i++) {
+            let sum = 0;
+            for (let j = -half; j <= half; j++) {
+                sum += fa[Math.min(n - 1, Math.max(0, i + j))];
+            }
+            gfa[i] = sum / SHAPE_SMOOTH_K;
         }
     }
 
@@ -135,22 +152,8 @@ function measureStrokeShapes(imu) {
         let hi2 = pk;
         while (hi2 < m - 1 && gzs[hi2] > halfP) hi2++;
 
-        // Drive curve: catch dip to window end, normalised by peak |accel|.
-        const driveLen = m - dip;
-        let peak = 1e-9;
-        for (let i = dip; i < m; i++) {
-            peak = Math.max(peak, Math.abs(s[i]));
-        }
-        const shape = new Array(SHAPE_POINTS);
-        for (let p = 0; p < SHAPE_POINTS; p++) {
-            const g = (p / (SHAPE_POINTS - 1)) * (driveLen - 1);
-            const g0 = Math.floor(g);
-            const g1 = Math.min(driveLen - 1, g0 + 1);
-            const frac = g - g0;
-            shape[p] = ((s[dip + g0] * (1 - frac) + s[dip + g1] * frac) / peak);
-        }
-
         strokes.push({
+            win: k,
             flagMs: imu.t[i0],
             catchDipMs: imu.t[i0 + dip],
             catchBeginMs: imu.t[i0 + lo],
@@ -163,8 +166,44 @@ function measureStrokeShapes(imu) {
             driveStartMs: imu.t[i0 + dip],
             driveEndMs: imu.t[i1],
             driveDurationMs: imu.t[i1] - imu.t[i0 + dip],
-            shape
+            catchIdx: i0 + dip
         });
+    }
+
+    // Whole-stroke shape: this stroke's catch dip to the next stroke's catch
+    // dip (drive + recovery), from the globally smoothed signal, detrended
+    // per stroke and normalised by the stroke's peak |accel| (the drive
+    // peak — the recovery sits near zero). Strokes whose successor window
+    // was dropped (gap outside the stroke limits) get no shape.
+    for (let k = 0; k + 1 < strokes.length; k++) {
+        if (strokes[k + 1].win !== strokes[k].win + 1) {
+            continue;
+        }
+        const c0 = strokes[k].catchIdx;
+        const c1 = strokes[k + 1].catchIdx;
+        if (c1 <= c0) {
+            continue;
+        }
+        const len = c1 - c0 + 1;
+        const seg = new Array(len);
+        for (let i = 0; i < len; i++) {
+            seg[i] = gfa[c0 + i];
+        }
+        const med = median(seg);
+        let peak = 1e-9;
+        for (let i = 0; i < len; i++) {
+            seg[i] -= med;
+            peak = Math.max(peak, Math.abs(seg[i]));
+        }
+        const shape = new Array(SHAPE_POINTS);
+        for (let p = 0; p < SHAPE_POINTS; p++) {
+            const g = (p / (SHAPE_POINTS - 1)) * (len - 1);
+            const g0 = Math.floor(g);
+            const g1 = Math.min(len - 1, g0 + 1);
+            const frac = g - g0;
+            shape[p] = (seg[g0] * (1 - frac) + seg[g1] * frac) / peak;
+        }
+        strokes[k].shape = shape;
     }
     return strokes;
 }
@@ -305,11 +344,12 @@ function renderDurationChart(canvasId, labelId, values, unit) {
     });
 }
 
-// The drive plot: a density shade (opacity = how many strokes' curves pass
+// The stroke plot: a density shade (opacity = how many strokes' curves pass
 // through each cell) with the median profile as a solid line.
 function renderDriveShapeChart() {
     const canvas = document.getElementById('driveShapeChart');
-    if (!canvas || !strokeMeasurements.length) {
+    const shaped = strokeMeasurements.filter((s) => s.shape);
+    if (!canvas || !shaped.length) {
         return;
     }
     const existing = Chart.getChart('driveShapeChart');
@@ -322,7 +362,7 @@ function renderDriveShapeChart() {
     const Y_MAX = 1.15;
     const Y_BINS = 40;
     const grid = new Array(X_BINS).fill(0).map(() => new Array(Y_BINS).fill(0));
-    strokeMeasurements.forEach((s) => {
+    shaped.forEach((s) => {
         // Sample every x-bin, interpolating between the shape points, so the
         // shade stays continuous when X_BINS > SHAPE_POINTS (otherwise only
         // every other column is hit and the shade stripes).
@@ -342,7 +382,7 @@ function renderDriveShapeChart() {
     for (let p = 0; p < SHAPE_POINTS; p++) {
         xs.push((p / (SHAPE_POINTS - 1)) * 100);
     }
-    const med = medianProfile(strokeMeasurements);
+    const med = medianProfile(shaped);
 
     const densityPlugin = {
         id: 'driveDensity',
@@ -380,7 +420,7 @@ function renderDriveShapeChart() {
         data: {
             labels: xs,
             datasets: [{
-                label: 'median drive',
+                label: 'median stroke',
                 data: med,
                 borderColor: THEME.highlight,
                 borderWidth: 3,
@@ -396,7 +436,7 @@ function renderDriveShapeChart() {
                 legend: {display: false},
                 tooltip: {
                     callbacks: {
-                        title: (items) => items[0].label + '% of drive',
+                        title: (items) => items[0].label + '% of stroke',
                         label: (item) => 'median ' + Number(item.parsed.y).toFixed(2)
                     }
                 }
@@ -406,7 +446,7 @@ function renderDriveShapeChart() {
                     type: 'linear',
                     min: 0,
                     max: 100,
-                    title: {display: true, text: '% of drive (catch to finish)'},
+                    title: {display: true, text: '% of stroke (catch to next catch: drive + recovery)'},
                     ticks: {maxTicksLimit: 11}
                 },
                 y: {

@@ -126,9 +126,10 @@ a { color: var(--accent); }
 /* ---------------------------------------------------------------------
    App layout. Narrow screens: one scrolling column with fixed chart
    heights. Desktop (see the media query at the end): a grid with the
-   profile on top and map and stats side by side below. The page scrolls
-   when the plots don't fit the viewport, so plot height is never
-   sacrificed to make everything fit one screen.
+   profile on top, the map with the stroke plot below it on the left, and
+   the stats column on the right. The page scrolls when the plots don't
+   fit the viewport, so plot height is never sacrificed to make
+   everything fit one screen.
    --------------------------------------------------------------------- */
 .app {
     display: flex;
@@ -296,9 +297,8 @@ a { color: var(--accent); }
 .stats-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
 .chart-card { margin: 0; padding: 8px 10px; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg-elevated); }
 .chart-card .chart-box { height: 220px; }
-/* The wide card (drive shape) spans the full row and gets a taller plot */
-.chart-card-wide { grid-column: 1 / -1; }
-.chart-card-wide .chart-box { height: 340px; }
+/* The stroke-shape panel (own grid cell below the map) gets a taller plot */
+.stroke-panel .chart-box { height: 340px; }
 .chart-card-title { font-size: 13px; font-weight: 600; color: var(--text); margin-bottom: 4px; }
 .fwhm-label { font-weight: 400; color: var(--text-muted); font-size: 12px; margin-left: 6px; }
 
@@ -312,32 +312,32 @@ a { color: var(--accent); }
     .panel-hint { display: none; }
 }
 
-/* Desktop: profile across the top, map (2/5) and stats (3/5) side by side
-   below. Plots get fixed heights (profile 340px, each stats row 300px) and
-   the page scrolls if that exceeds the viewport — the charts keep a usable,
-   consistent height instead of being squeezed to fit one screen. The wide
-   drive-shape card owns the whole right column of the stats grid (both
-   rows), so it gets double the height of the small cards. */
+/* Desktop: profile across the top; below it the map (2/5) with the
+   stroke-shape plot underneath, and the stats column (3/5) spanning both
+   rows with the four small plots on one row. Plots get fixed heights
+   (profile 340px, stroke 320px+, each small plot 300px) and the page
+   scrolls if that exceeds the viewport — the charts keep a usable,
+   consistent height instead of being squeezed to fit one screen. */
 @media (min-width: 1000px) {
     .app {
         display: grid;
         grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-        grid-template-rows: auto auto;
+        grid-template-rows: auto auto minmax(320px, auto);
         grid-template-areas:
             "profile profile"
-            "map     stats";
-        align-items: start;
+            "map     stats"
+            "stroke  stats";
     }
     .profile-panel { grid-area: profile; }
     .profile-panel .chart-box { height: 340px; flex: none; }
     .map-panel { grid-area: map; }
     .stats-panel { grid-area: stats; }
     .stats-charts {
-        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr);
+        grid-template-columns: repeat(4, minmax(0, 1fr));
         grid-auto-rows: 300px;
     }
     .chart-card .chart-box { flex: 1 1 0; height: auto; }
-    .chart-card-wide { grid-column: 3; grid-row: 1 / span 2; }
+    .stroke-panel { grid-area: stroke; }
 }
 
 /* Theme Leaflet's own chrome to match the rest of the app */
