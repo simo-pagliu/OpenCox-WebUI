@@ -252,7 +252,11 @@ function renderDurationChart(canvasId, labelId, values, unit) {
         label.textContent = 'FWHM ' + Math.round(f.fwhm) + ' ' + unit
             + ' · median ' + Math.round(med) + ' ' + unit;
     }
-    const hist = buildHistogram(values, Math.min(...values), Math.max(...values), 30);
+    const lo = Math.min(...values);
+    const hi = Math.max(...values);
+    // A single distinct value would give a zero-width bin range.
+    const hiSafe = hi > lo ? hi : lo + 1;
+    const hist = buildHistogram(values, lo, hiSafe, 30);
     const medianLine = {
         id: 'medianLine',
         afterDatasetsDraw(chart) {
@@ -273,18 +277,27 @@ function renderDurationChart(canvasId, labelId, values, unit) {
     new Chart(canvas.getContext('2d'), {
         type: 'bar',
         data: {
-            labels: hist.binCenters.map((c) => Math.round(c)),
+            // {x, y} points on a linear x scale (not category labels), so the
+            // median line below can be placed by value with getPixelForValue.
             datasets: [{
-                data: hist.percentages,
+                data: hist.binCenters.map((c, i) => ({x: c, y: hist.percentages[i]})),
                 backgroundColor: THEME.accentSoft,
                 borderColor: THEME.accent,
                 borderWidth: 1
             }]
         },
         options: {
+            responsive: true,
+            maintainAspectRatio: false,
             plugins: {legend: {display: false}},
             scales: {
-                x: {title: {display: true, text: unit}, ticks: {maxTicksLimit: 8}},
+                x: {
+                    type: 'linear',
+                    min: lo,
+                    max: hiSafe,
+                    title: {display: true, text: unit},
+                    ticks: {maxTicksLimit: 8}
+                },
                 y: {title: {display: true, text: '% of strokes'}, beginAtZero: true}
             }
         },
@@ -310,9 +323,15 @@ function renderDriveShapeChart() {
     const Y_BINS = 40;
     const grid = new Array(X_BINS).fill(0).map(() => new Array(Y_BINS).fill(0));
     strokeMeasurements.forEach((s) => {
-        for (let p = 0; p < SHAPE_POINTS; p++) {
-            const xb = Math.min(X_BINS - 1, Math.floor((p / (SHAPE_POINTS - 1)) * X_BINS));
-            const yb = Math.min(Y_BINS - 1, Math.max(0, Math.floor((s.shape[p] - Y_MIN) / (Y_MAX - Y_MIN) * Y_BINS)));
+        // Sample every x-bin, interpolating between the shape points, so the
+        // shade stays continuous when X_BINS > SHAPE_POINTS (otherwise only
+        // every other column is hit and the shade stripes).
+        for (let xb = 0; xb < X_BINS; xb++) {
+            const g = (xb / X_BINS) * (SHAPE_POINTS - 1);
+            const g0 = Math.floor(g);
+            const g1 = Math.min(SHAPE_POINTS - 1, g0 + 1);
+            const v = s.shape[g0] * (1 - (g - g0)) + s.shape[g1] * (g - g0);
+            const yb = Math.min(Y_BINS - 1, Math.max(0, Math.floor((v - Y_MIN) / (Y_MAX - Y_MIN) * Y_BINS)));
             grid[xb][yb]++;
         }
     });
@@ -371,6 +390,8 @@ function renderDriveShapeChart() {
             }]
         },
         options: {
+            responsive: true,
+            maintainAspectRatio: false,
             plugins: {
                 legend: {display: false},
                 tooltip: {

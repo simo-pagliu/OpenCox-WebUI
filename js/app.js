@@ -42,7 +42,6 @@ function uploadCSVFile(file) {
             gpsPoints = log.points;
             calculateCumulativeData();
             placeStrokes(log.strokes);
-            updateStrokeShapeUI(log.imu);
 
             const statusEl = document.getElementById('current-file-status');
             if (statusEl) {
@@ -62,6 +61,10 @@ function uploadCSVFile(file) {
             setAppState('ready');
             initMap().then(() => {
                 updateAnalysisUI(analysis);
+                // The stroke-shape charts are built only once the app is
+                // visible: a chart created inside a display:none container
+                // starts at 0x0 and browsers don't reliably resize it later.
+                updateStrokeShapeUI(log.imu);
             });
         } catch (error) {
             console.error('Error processing CSV file:', error);
