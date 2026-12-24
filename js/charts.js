@@ -1,5 +1,4 @@
-// The pace & stroke rate profile chart, the selection pace chart, and their
-// axes.
+// The pace & stroke rate profile chart and its axes.
 
 // Pace per stroke as chart points at each stroke's middle, for the
 // strokes between fromX and toX meters. A null point breaks the line
@@ -29,97 +28,6 @@ function redrawPaceProfileChart() {
     if (paceProfileChart) {
         paceProfileChart.update('none');
     }
-}
-
-// Zoomed-in pace for just the selected range, on its own x scale from
-// the selection's start to its end. With no selection the card shows a
-// hint instead of an empty plot.
-function updateSelectedPaceChart() {
-    const existingChart = Chart.getChart('selectionPaceChart');
-    if (existingChart) {
-        existingChart.destroy();
-    }
-
-    const hasSelection = selectionStart !== null && selectionEnd !== null && selectionStart < selectionEnd;
-    const chartPoints = hasSelection
-        ? strokePaceSeries(cumulativeDistances[selectionStart], cumulativeDistances[selectionEnd])
-        : [];
-    const hasPace = chartPoints.some(point => point.y !== null);
-
-    const emptyHint = document.getElementById('selectionPaceEmpty');
-    if (emptyHint) {
-        emptyHint.style.display = hasPace ? 'none' : '';
-        emptyHint.textContent = hasSelection
-            ? 'No strokes in this range.'
-            : 'Select a range on the profile above to see its pace here.';
-    }
-    if (!hasPace) {
-        return;
-    }
-
-    new Chart(document.getElementById('selectionPaceChart').getContext('2d'), {
-        type: 'line',
-        data: {
-            datasets: [{
-                label: 'Pace',
-                data: chartPoints,
-                borderColor: THEME.accent,
-                backgroundColor: THEME.accentSoft,
-                borderWidth: 2,
-                tension: 0.35,
-                cubicInterpolationMode: 'monotone',
-                pointRadius: 0,
-                pointHoverRadius: 4,
-                pointHitRadius: 12,
-                pointHoverBackgroundColor: THEME.accent,
-                // The y-axis is reversed (faster pace at the top). Chart.js's
-                // 'start'/'end' fill keywords resolve to the axis's pixel
-                // start/end, which flips along with reverse and still shades
-                // the wrong side — so target an explicit scale value instead
-                // (the slow/max boundary), which always fills toward it.
-                fill: {value: PACE_AXIS_MAX}
-            }]
-        },
-        options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            // Hover anywhere near a given x position (not just exactly on
-            // the invisible point) to show that point's tooltip.
-            interaction: {
-                mode: 'nearest',
-                axis: 'x',
-                intersect: false
-            },
-            scales: {
-                y: {
-                    min: PACE_AXIS_MIN,
-                    max: PACE_AXIS_MAX,
-                    reverse: true,
-                    ticks: {stepSize: PACE_TICK_STEP, callback: (value) => formatPaceShort(value)}
-                },
-                x: {
-                    type: 'linear',
-                    min: cumulativeDistances[selectionStart],
-                    max: cumulativeDistances[selectionEnd],
-                    afterBuildTicks: (scale) => {
-                        scale.ticks = buildDistanceTicks(scale);
-                    },
-                    // Plain meters: a zoomed range is often too short for
-                    // formatDistanceLabel's 0.1 km steps to tell ticks apart.
-                    ticks: {maxRotation: 0, autoSkip: true, callback: (value) => Math.round(value) + 'm'}
-                }
-            },
-            plugins: {
-                legend: {display: false},
-                tooltip: {
-                    callbacks: {
-                        title: profileTooltipTitle,
-                        label: (item) => 'Pace: ' + formatPace(item.parsed.y) + ' /500m'
-                    }
-                }
-            }
-        }
-    });
 }
 
 // Helper function to get adaptive distance tick interval
@@ -351,8 +259,11 @@ function initPaceProfileChart() {
                 ySpm: {
                     stack: 'profile',
                     stackWeight: 2,
-                    suggestedMin: 16,
-                    suggestedMax: 40,
+                    // Fixed range (0 to the firmware's SPM_MAX of 50) so the
+                    // axis never moves between selections — a consistent
+                    // vertical axis keeps the panel readable.
+                    min: 0,
+                    max: 50,
                     title: {display: true, text: 'SPM'},
                     // The top label would sit on the panel boundary, on top
                     // of the pace panel's bottom label.
@@ -387,5 +298,4 @@ function initPaceProfileChart() {
 
     bindRangeSelector(canvas);
     redrawPaceProfileChart();
-    updateSelectedPaceChart();
 }

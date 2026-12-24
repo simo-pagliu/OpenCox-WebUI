@@ -1,19 +1,18 @@
 // Selecting a stretch of the session: the band dragged on the profile chart,
 // the distance and time inputs, and the stats re-run once the selection settles.
 
-// Rebuilds the map highlight, active overlay, and selection pace chart from
-// the current selectionStart/selectionEnd. This is genuinely expensive (it
-// rebuilds Leaflet polylines over the whole track and recreates a Chart.js
-// chart) — expensive enough that running it on every single mousemove event,
-// even rate-limited to once per animation frame, still couldn't keep up and
-// made the slider feel laggy. It's debounced instead: while actively
-// dragging, only the cheap live feedback below runs; this heavy rebuild
-// fires shortly after the pointer settles, and immediately (via .flush())
-// the moment the drag ends.
+// Rebuilds the map highlight and active overlay from the current
+// selectionStart/selectionEnd. This is genuinely expensive (it rebuilds
+// Leaflet polylines over the whole track) — expensive enough that running
+// it on every single mousemove event, even rate-limited to once per animation
+// frame, still couldn't keep up and made the drag feel laggy. It's debounced
+// instead: while actively dragging, only the cheap live feedback below runs;
+// this heavy rebuild fires shortly after the pointer settles, and immediately
+// (via .flush()) the moment the drag ends.
 function syncSelectionVisualsHeavy() {
     renderMapOverlay();
-    updateSelectedPaceChart();
 }
+
 const syncSelectionVisualsHeavyDebounced = debounce(syncSelectionVisualsHeavy, 120);
 
 // Cheap enough to run on every drag event: just redraws the selection band
@@ -426,7 +425,6 @@ function runAutoAnalysis() {
         }
 
         updateStatsBox(stats);
-        updateSelectedPaceChart();
     } catch (e) {
         setAnalyzing(false);
         document.getElementById('error').textContent = 'Error: ' + e;
@@ -462,5 +460,4 @@ function clearSelection() {
 
     redrawPaceProfileChart();
     renderMapOverlay();
-    updateSelectedPaceChart();
 }

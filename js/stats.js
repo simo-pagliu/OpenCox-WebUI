@@ -175,11 +175,12 @@ function updateDistributionCharts(statsData) {
         unit: 'strokes'
     });
 
-    const validSpms = (statsData.spms || []).filter(v => v > 0);
-    const spmMax = validSpms.length > 0 ? Math.max(...validSpms) : 40;
+    // Fixed 10–50 range (firmware SPM_MAX is 50; 10 keeps the "no strokes"
+    // zeros out of the first bin) so the axis matches the profile chart's
+    // SPM panel and stays consistent across selections.
     renderDistributionChart('spmDistributionChart', statsData.spms, {
         min: 10,
-        max: Math.max(40, Math.ceil(spmMax / 5) * 5),
+        max: 50,
         binCount: 12,
         formatLabel: (v) => v.toFixed(0),
         axisTitle: 'SPM'

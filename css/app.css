@@ -124,9 +124,11 @@ a { color: var(--accent); }
 .change-file-btn:hover { background: var(--bg-card-alt); }
 
 /* ---------------------------------------------------------------------
-   App layout. Narrow or short screens: one scrolling column with fixed
-   chart heights. Desktop (see the media query at the end): a grid that
-   fills exactly one screen, profile on top, map and stats side by side.
+   App layout. Narrow screens: one scrolling column with fixed chart
+   heights. Desktop (see the media query at the end): a grid with the
+   profile on top and map and stats side by side below. The page scrolls
+   when the plots don't fit the viewport, so plot height is never
+   sacrificed to make everything fit one screen.
    --------------------------------------------------------------------- */
 .app {
     display: flex;
@@ -294,20 +296,11 @@ a { color: var(--accent); }
 .stats-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
 .chart-card { margin: 0; padding: 8px 10px; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg-elevated); }
 .chart-card .chart-box { height: 220px; }
+/* The wide card (drive shape) spans the full row and gets a taller plot */
+.chart-card-wide { grid-column: 1 / -1; }
+.chart-card-wide .chart-box { height: 340px; }
 .chart-card-title { font-size: 13px; font-weight: 600; color: var(--text); margin-bottom: 4px; }
 .fwhm-label { font-weight: 400; color: var(--text-muted); font-size: 12px; margin-left: 6px; }
-.chart-empty {
-    position: absolute;
-    inset: 0;
-    margin: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 12px;
-    text-align: center;
-    color: var(--text-muted);
-    font-size: 13px;
-}
 
 /* Stroke shape density plot: a raw canvas (not Chart.js) so per-stroke curves
    can be composited into a continuous, opacity-weighted density band. */
@@ -319,39 +312,32 @@ a { color: var(--accent); }
     .panel-hint { display: none; }
 }
 
-/* Desktop: everything fits in one screen, no page scroll. The profile takes
-   the top ~40% across the full width; the map (2/5) and stats (3/5) share
-   the rest. If the stats ever outgrow their cell they scroll on their own
-   rather than pushing the page. */
-@media (min-width: 1000px) and (min-height: 560px) {
-    body {
-        height: 100vh;
-        height: 100dvh;
-        display: flex;
-        flex-direction: column;
-        overflow: hidden;
-    }
-    .landing { flex: 1 1 auto; min-height: 0; }
+/* Desktop: profile across the top, map (2/5) and stats (3/5) side by side
+   below. Plots get fixed heights (profile 340px, each stats row 300px) and
+   the page scrolls if that exceeds the viewport — the charts keep a usable,
+   consistent height instead of being squeezed to fit one screen. The wide
+   drive-shape card owns the whole right column of the stats grid (both
+   rows), so it gets double the height of the small cards. */
+@media (min-width: 1000px) {
     .app {
-        flex: 1 1 auto;
-        min-height: 0;
         display: grid;
         grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-        grid-template-rows: minmax(0, 2fr) minmax(0, 3fr);
+        grid-template-rows: auto auto;
         grid-template-areas:
             "profile profile"
             "map     stats";
+        align-items: start;
     }
-    .profile-panel { grid-area: profile; min-height: 0; }
-    .profile-panel .chart-box { flex: 1 1 0; height: auto; }
-    .map-panel { grid-area: map; height: auto; min-height: 0; max-height: none; }
-    .stats-panel { grid-area: stats; min-height: 0; overflow-y: auto; }
+    .profile-panel { grid-area: profile; }
+    .profile-panel .chart-box { height: 340px; flex: none; }
+    .map-panel { grid-area: map; }
+    .stats-panel { grid-area: stats; }
     .stats-charts {
-        flex: 1 1 0;
-        min-height: 150px;
         grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr);
+        grid-auto-rows: 300px;
     }
     .chart-card .chart-box { flex: 1 1 0; height: auto; }
+    .chart-card-wide { grid-column: 3; grid-row: 1 / span 2; }
 }
 
 /* Theme Leaflet's own chrome to match the rest of the app */
@@ -392,10 +378,6 @@ a { color: var(--accent); }
 .page-footer { margin-top: 40px; padding: 16px 0; text-align: center; font-size: 12px; color: var(--text-muted); }
 .page-footer a { color: var(--accent); text-decoration: none; }
 .page-footer a:hover { text-decoration: underline; }
-@media (min-width: 1000px) and (min-height: 560px) {
-    /* A slim line under the app, so the one-screen layout still fits */
-    .page-footer { flex: none; margin: 0; padding: 0 0 6px; font-size: 11px; }
-}
 .info-tip { position: relative; display: inline-block; margin-left: 6px; width: 15px; height: 15px; border: 1px solid var(--text-muted); border-radius: 50%; color: var(--text-muted); font-size: 10px; font-style: italic; text-align: center; line-height: 14px; cursor: help; vertical-align: 1px; }
 .info-tip .info-text { display: none; position: absolute; z-index: 10; left: 0; top: 18px; width: 260px; padding: 8px 10px; background: var(--panel-bg, #1b212f); border: 1px solid var(--text-muted); border-radius: 6px; color: var(--text); font-size: 12px; font-style: normal; line-height: 1.4; text-align: left; font-weight: 400; box-shadow: 0 4px 14px rgba(0,0,0,0.4); }
 .info-tip:hover .info-text, .info-tip:focus .info-text { display: block; }
