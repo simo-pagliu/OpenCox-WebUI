@@ -74,7 +74,7 @@ function loadLogFromCsvText(text) {
     const catchUptimes = [];
     // A rows as parallel arrays, for the stroke-shape measurements
     // (js/stroke_shape.js): timestamps, accel axes and the catch flags.
-    const imu = {t: [], ax: [], ay: [], az: [], flag: []};
+    const imu = {t: [], ax: [], ay: [], az: [], gz: [], flag: []};
     for (let rowIndex = 0; rowIndex < lines.length - 1; rowIndex++) {
         const fields = parseCsvLine(lines[rowIndex + 1]);
         const row = {};
@@ -88,6 +88,7 @@ function loadLogFromCsvText(text) {
                 imu.ax.push(parseFloat(row.accel_x) || 0);
                 imu.ay.push(parseFloat(row.accel_y) || 0);
                 imu.az.push(parseFloat(row.accel_z) || 0);
+                imu.gz.push(parseFloat(row.gyro_z) || 0);
                 imu.flag.push((row.stroke_flag || '').trim() === '1' ? 1 : 0);
                 if (imu.flag[imu.flag.length - 1] === 1) {
                     catchUptimes.push(uptime);

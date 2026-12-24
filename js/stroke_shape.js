@@ -17,17 +17,19 @@ const SHAPE_AXIS_WEIGHTS = (() => {
 
 const SHAPE_SMOOTH_K = 5;          // samples, like the Python side
 const SHAPE_DIP_WINDOW = [0.35, 0.85];  // catch dip searched in this fraction of the window
-const SHAPE_ENTRY_BAND_G = 0.15;   // catch transient band above the dip
-const SHAPE_EXIT_BAND_G = 0.15;    // exit transient band below the drive peak
-const SHAPE_EXIT_PEAK_WINDOW = 0.30;  // drive peak searched in the last 30% of the window
+const SHAPE_CATCH_FRAC = 0.5;      // catch width measured at this fraction of the dip depth
+const SHAPE_EXIT_WINDOW = 0.25;    // gyro exit spike searched in the first 25% of the window
 const SHAPE_POINTS = 25;            // drive curve sampled at 0,4,...,100% of the drive
 
 // imu = {t, ax, ay, az, flag} parallel arrays collected by loadLogFromCsvText.
 // Returns one record per stroke (consecutive stroke_flag catches within the
 // firmware's stroke limits, monotonically stamped):
-//   {flagMs, catchDipMs, entryStartMs, entryEndMs, entryDurationMs,
-//    exitStartMs, exitEndMs, exitDurationMs,
+//   {flagMs, catchDipMs, catchBeginMs, catchEndMs, catchWidthMs,
+//    exitBeginMs, exitEndMs, exitWidthMs, exitProminenceDps,
 //    driveStartMs, driveEndMs, driveDurationMs, shape: [SHAPE_POINTS]}
+// catch = accel dip transient (width at 50% of dip depth); exit = gyro_z
+// spike just after the flag (width at half prominence). Both widths are
+// representative widths of the transient, not real blade in/out durations.
 // shape is the fore-aft accel over the drive (catch dip -> window end),
 // normalised by the drive's peak |accel|.
 function measureStrokeShapes(imu) {
@@ -40,6 +42,7 @@ function measureStrokeShapes(imu) {
     for (let i = 0; i < n; i++) {
         fa[i] = W[0] * imu.ax[i] + W[1] * imu.ay[i] + W[2] * imu.az[i];
     }
+    const gz = imu.gz;
 
     const flagIdx = [];
     for (let i = 0; i < n; i++) {
@@ -96,20 +99,41 @@ function measureStrokeShapes(imu) {
             if (s[i] < s[dip]) dip = i;
         }
 
+        // catch transient: width at 50% of the dip depth
+        const catchThr = s[dip] + (-s[dip]) * 0.5;
         let lo = dip;
-        while (lo > 0 && s[lo] < s[dip] + SHAPE_ENTRY_BAND_G) lo--;
+        while (lo > 0 && s[lo] < catchThr) lo--;
         let hi = dip;
-        while (hi < m - 1 && s[hi] < s[dip] + SHAPE_ENTRY_BAND_G) hi++;
+        while (hi < m - 1 && s[hi] < catchThr) hi++;
 
-        const pk0 = m - Math.floor(SHAPE_EXIT_PEAK_WINDOW * m);
-        let pk = pk0;
-        for (let i = pk0 + 1; i < m; i++) {
-            if (s[i] > s[pk]) pk = i;
+        // exit transient: gyro_z spike in the first quarter of the window,
+        // width at half prominence
+        const gzs = new Array(m);
+        {
+            const raw = new Array(m);
+            for (let i = 0; i < m; i++) raw[i] = gz[i0 + i];
+            const sorted = raw.slice().sort((a, b) => a - b);
+            const gmed = sorted[m >> 1];
+            const half = SHAPE_SMOOTH_K >> 1;
+            for (let i = 0; i < m; i++) {
+                let sum = 0;
+                for (let j = -half; j <= half; j++) {
+                    sum += raw[Math.min(m - 1, Math.max(0, i + j))];
+                }
+                gzs[i] = sum / SHAPE_SMOOTH_K - gmed;
+            }
         }
+        const pkHi = Math.floor(0.25 * m);
+        let pk = 0;
+        for (let i = 1; i <= pkHi; i++) {
+            if (gzs[i] > gzs[pk]) pk = i;
+        }
+        const prom = gzs[pk];
+        const halfP = prom / 2;
         let lo2 = pk;
-        while (lo2 > 0 && s[lo2] > s[pk] - SHAPE_EXIT_BAND_G) lo2--;
+        while (lo2 > 0 && gzs[lo2] > halfP) lo2--;
         let hi2 = pk;
-        while (hi2 < m - 1 && s[hi2] > s[pk] - SHAPE_EXIT_BAND_G) hi2++;
+        while (hi2 < m - 1 && gzs[hi2] > halfP) hi2++;
 
         // Drive curve: catch dip to window end, normalised by peak |accel|.
         const driveLen = m - dip;
@@ -129,12 +153,13 @@ function measureStrokeShapes(imu) {
         strokes.push({
             flagMs: imu.t[i0],
             catchDipMs: imu.t[i0 + dip],
-            entryStartMs: imu.t[i0 + lo],
-            entryEndMs: imu.t[i0 + hi],
-            entryDurationMs: imu.t[i0 + hi] - imu.t[i0 + lo],
-            exitStartMs: imu.t[i0 + lo2],
+            catchBeginMs: imu.t[i0 + lo],
+            catchEndMs: imu.t[i0 + hi],
+            catchWidthMs: imu.t[i0 + hi] - imu.t[i0 + lo],
+            exitBeginMs: imu.t[i0 + lo2],
             exitEndMs: imu.t[i0 + hi2],
-            exitDurationMs: imu.t[i0 + hi2] - imu.t[i0 + lo2],
+            exitWidthMs: imu.t[i0 + hi2] - imu.t[i0 + lo2],
+            exitProminenceDps: prom,
             driveStartMs: imu.t[i0 + dip],
             driveEndMs: imu.t[i1],
             driveDurationMs: imu.t[i1] - imu.t[i0 + dip],
@@ -198,14 +223,15 @@ let strokeMeasurements = [];
 
 function updateStrokeShapeUI(imu) {
     strokeMeasurements = measureStrokeShapes(imu);
-    renderDurationChart('entryDurationChart', 'entryFwhm',
-        strokeMeasurements.map((s) => s.entryDurationMs), 'ms');
-    renderDurationChart('exitDurationChart', 'exitFwhm',
-        strokeMeasurements.map((s) => s.exitDurationMs), 'ms');
+    renderDurationChart('catchWidthChart', 'catchWidthFwhm',
+        strokeMeasurements.map((s) => s.catchWidthMs), 'ms');
+    renderDurationChart('exitWidthChart', 'exitWidthFwhm',
+        strokeMeasurements.map((s) => s.exitWidthMs), 'ms');
     renderDriveShapeChart();
 }
 
-// Histogram of a duration sample with its FWHM in the card's caption.
+// Histogram of a width sample with the median drawn as a vertical line on
+// the distribution and the FWHM in the card's caption.
 function renderDurationChart(canvasId, labelId, values, unit) {
     const canvas = document.getElementById(canvasId);
     if (!canvas) {
@@ -221,11 +247,29 @@ function renderDurationChart(canvasId, labelId, values, unit) {
         return;
     }
     const f = fwhm(values);
+    const med = median(values);
     if (label) {
         label.textContent = 'FWHM ' + Math.round(f.fwhm) + ' ' + unit
-            + ' · median ' + Math.round(median(values)) + ' ' + unit;
+            + ' · median ' + Math.round(med) + ' ' + unit;
     }
     const hist = buildHistogram(values, Math.min(...values), Math.max(...values), 30);
+    const medianLine = {
+        id: 'medianLine',
+        afterDatasetsDraw(chart) {
+            const {ctx, chartArea, scales} = chart;
+            if (!chartArea) return;
+            const px = scales.x.getPixelForValue(med);
+            ctx.save();
+            ctx.strokeStyle = THEME.highlight;
+            ctx.lineWidth = 2;
+            ctx.setLineDash([5, 4]);
+            ctx.beginPath();
+            ctx.moveTo(px, chartArea.top);
+            ctx.lineTo(px, chartArea.bottom);
+            ctx.stroke();
+            ctx.restore();
+        }
+    };
     new Chart(canvas.getContext('2d'), {
         type: 'bar',
         data: {
@@ -243,7 +287,8 @@ function renderDurationChart(canvasId, labelId, values, unit) {
                 x: {title: {display: true, text: unit}, ticks: {maxTicksLimit: 8}},
                 y: {title: {display: true, text: '% of strokes'}, beginAtZero: true}
             }
-        }
+        },
+        plugins: [medianLine]
     });
 }
 

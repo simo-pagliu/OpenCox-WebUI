@@ -167,15 +167,21 @@
                     </div>
                 </figure>
                 <figure class="panel chart-card">
-                    <figcaption class="chart-card-title">Entry (catch) duration <span class="fwhm-label" id="entryFwhm"></span></figcaption>
-                    <div class="chart-box"><canvas id="entryDurationChart"></canvas></div>
+                    <figcaption class="chart-card-title">Catch dip width <span class="fwhm-label" id="catchWidthFwhm"></span>
+                        <span class="info-tip" tabindex="0">i<span class="info-text">Width of the fore-aft accel dip at the catch, at 50% of the dip depth, per stroke. A representative width of the transient, not the real blade-in duration. FWHM and median of the distribution across all strokes.</span></span>
+                    </figcaption>
+                    <div class="chart-box"><canvas id="catchWidthChart"></canvas></div>
                 </figure>
                 <figure class="panel chart-card">
-                    <figcaption class="chart-card-title">Exit duration <span class="fwhm-label" id="exitFwhm"></span></figcaption>
-                    <div class="chart-box"><canvas id="exitDurationChart"></canvas></div>
+                    <figcaption class="chart-card-title">Exit spike width <span class="fwhm-label" id="exitWidthFwhm"></span>
+                        <span class="info-tip" tabindex="0">i<span class="info-text">Width of the gyro spike at the blade exit, at half of its prominence, per stroke. A representative width of the transient, not the real blade-out duration. FWHM and median of the distribution across all strokes.</span></span>
+                    </figcaption>
+                    <div class="chart-box"><canvas id="exitWidthChart"></canvas></div>
                 </figure>
                 <figure class="panel chart-card chart-card-wide">
-                    <figcaption class="chart-card-title">Drive shape — density of strokes with median profile</figcaption>
+                    <figcaption class="chart-card-title">Drive shape — density of strokes with median profile
+                        <span class="info-tip" tabindex="0">i<span class="info-text">Every stroke's drive (fore-aft accel from catch to finish, peak-normalised) as a density shade — darker where more strokes overlap — with the median profile as the solid line. Wide shade = high stroke-to-stroke variance.</span></span>
+                    </figcaption>
                     <div class="chart-box"><canvas id="driveShapeChart"></canvas></div>
                 </figure>
             </div>

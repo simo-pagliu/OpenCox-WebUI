@@ -396,3 +396,6 @@ a { color: var(--accent); }
     /* A slim line under the app, so the one-screen layout still fits */
     .page-footer { flex: none; margin: 0; padding: 0 0 6px; font-size: 11px; }
 }
+.info-tip { position: relative; display: inline-block; margin-left: 6px; width: 15px; height: 15px; border: 1px solid var(--text-muted); border-radius: 50%; color: var(--text-muted); font-size: 10px; font-style: italic; text-align: center; line-height: 14px; cursor: help; vertical-align: 1px; }
+.info-tip .info-text { display: none; position: absolute; z-index: 10; left: 0; top: 18px; width: 260px; padding: 8px 10px; background: var(--panel-bg, #1b212f); border: 1px solid var(--text-muted); border-radius: 6px; color: var(--text); font-size: 12px; font-style: normal; line-height: 1.4; text-align: left; font-weight: 400; box-shadow: 0 4px 14px rgba(0,0,0,0.4); }
+.info-tip:hover .info-text, .info-tip:focus .info-text { display: block; }

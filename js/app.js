@@ -100,7 +100,7 @@ function resetLoadedData() {
     }
     mapOverlayLayers = [];
     ['paceProfileChart', 'selectionPaceChart', 'paceDistributionChart', 'spmDistributionChart',
-     'entryDurationChart', 'exitDurationChart', 'driveShapeChart'].forEach((id) => {
+     'catchWidthChart', 'exitWidthChart', 'driveShapeChart'].forEach((id) => {
         const chart = Chart.getChart(id);
         if (chart) {
             chart.destroy();
