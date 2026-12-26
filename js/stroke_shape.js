@@ -2,8 +2,11 @@
 // curve, measured from the A rows (fore-aft accel, gyro_z, stroke_flag).
 // The anchors and the whole-stroke shape mirror OpenCox-RP2350
 // analysis/stroke_measure.py, which dumps them as CSV for development checks;
-// keep those in sync. (The Python extract keeps the older accel-band
-// entry/exit durations on purpose; see its docstring for the differences.)
+// keep those in sync. Both sides use the same conventions so they agree
+// exactly: edge-replicated (clamped) smoothing and detrend by the median of
+// the smoothed signal — analysis/check_shape_sync.py verifies it on a log.
+// (The Python extract keeps the older accel-band entry/exit durations on
+// purpose; see its docstring for the differences.)
 //
 // The functions up to medianProfile() are pure (no DOM, no Chart), so they
 // can be replayed under node against a real log. The render* functions at
@@ -55,8 +58,10 @@ function measureStrokeShapes(imu) {
     }
 
     // Globally smoothed fore-aft accel, used for the whole-stroke shape
-    // segments (each spans parts of two flag-to-flag windows). The
-    // per-window measurements below keep their own clamped smoothing.
+    // segments (each spans parts of two flag-to-flag windows). Clamped at
+    // the log edges (= edge replication, like the Python side's edge-padded
+    // convolve). The per-window measurements below keep their own clamped
+    // smoothing.
     const gfa = new Array(n);
     {
         const half = SHAPE_SMOOTH_K >> 1;
@@ -89,16 +94,17 @@ function measureStrokeShapes(imu) {
         }
 
         const m = i1 - i0 + 1;
-        // Smoothed, median-detrended fore-aft accel over the window.
+        // Smoothed, median-detrended fore-aft accel over the window. Clamped
+        // (edge-replicated) smoothing, then detrend by the median of the
+        // smoothed signal: the same convention as analysis/stroke_measure.py
+        // (which edge-pads in numpy on purpose, see its docstring), so the
+        // two implementations agree exactly.
         const s = new Array(m);
-        let med = 0;
         {
             const raw = new Array(m);
             for (let i = 0; i < m; i++) {
                 raw[i] = fa[i0 + i];
             }
-            const sorted = raw.slice().sort((a, b) => a - b);
-            med = sorted[m >> 1];
             const half = SHAPE_SMOOTH_K >> 1;
             for (let i = 0; i < m; i++) {
                 let sum = 0;
@@ -106,7 +112,11 @@ function measureStrokeShapes(imu) {
                     const idx = Math.min(m - 1, Math.max(0, i + j));
                     sum += raw[idx];
                 }
-                s[i] = sum / SHAPE_SMOOTH_K - med;
+                s[i] = sum / SHAPE_SMOOTH_K;
+            }
+            const med = median(s);
+            for (let i = 0; i < m; i++) {
+                s[i] -= med;
             }
         }
 
@@ -130,15 +140,17 @@ function measureStrokeShapes(imu) {
         {
             const raw = new Array(m);
             for (let i = 0; i < m; i++) raw[i] = gz[i0 + i];
-            const sorted = raw.slice().sort((a, b) => a - b);
-            const gmed = sorted[m >> 1];
             const half = SHAPE_SMOOTH_K >> 1;
             for (let i = 0; i < m; i++) {
                 let sum = 0;
                 for (let j = -half; j <= half; j++) {
                     sum += raw[Math.min(m - 1, Math.max(0, i + j))];
                 }
-                gzs[i] = sum / SHAPE_SMOOTH_K - gmed;
+                gzs[i] = sum / SHAPE_SMOOTH_K;
+            }
+            const gmed = median(gzs);
+            for (let i = 0; i < m; i++) {
+                gzs[i] -= gmed;
             }
         }
         const pkHi = Math.floor(0.25 * m);
