@@ -1,4 +1,4 @@
-// Reading a log: CSV parsing, the GPS points, strokes from the catches, and
+// Reading a log: CSV parsing, the GPS points, strokes from the stroke ticks, and
 // the stats for a stretch of the session.
 
 // --- CSV parsing and GPS analysis, entirely client-side with no
@@ -20,8 +20,8 @@ const MAX_GPS_POINT_SPEED_MPS = 15.0;
 // per stroke.
 const MIN_GPS_POINT_SPACING_MS = 950.0;
 // Stroke limits of the firmware's SPM detector (main.py: SPM_MAX 50,
-// MIN_SPM 14). A catch-to-catch gap outside them is not one stroke:
-// a pause, or a catch the detector missed.
+// MIN_SPM 14). A tick-to-tick gap outside them is not one stroke:
+// a pause, or a tick the detector missed.
 const MIN_STROKE_MS = Math.floor(60000 / 50);
 const MAX_STROKE_MS = Math.floor(60000 / 14);
 
@@ -57,7 +57,7 @@ function parseCsvLine(line) {
 
 // Parses the mixed Pico log CSV. Returns {points, strokes, imu}: the
 // ordered, filtered GPS points used by the map/charts, the
-// strokes from the A rows' catches (see buildStrokes), and the raw
+// strokes from the A rows' stroke ticks (see buildStrokes), and the raw
 // A rows as parallel arrays for the stroke-shape measurements.
 function loadLogFromCsvText(text) {
     const lines = text.split(/\r\n|\r|\n/).filter((line, i, arr) => !(i === arr.length - 1 && line === ''));
@@ -71,9 +71,9 @@ function loadLogFromCsvText(text) {
     }
 
     const rawPoints = [];
-    const catchUptimes = [];
+    const tickUptimes = [];
     // A rows as parallel arrays, for the stroke-shape measurements
-    // (js/stroke_shape.js): timestamps, accel axes and the catch flags.
+    // (js/stroke_shape.js): timestamps, accel axes and the stroke-tick flags.
     const imu = {t: [], ax: [], ay: [], az: [], gz: [], flag: []};
     for (let rowIndex = 0; rowIndex < lines.length - 1; rowIndex++) {
         const fields = parseCsvLine(lines[rowIndex + 1]);
@@ -91,7 +91,7 @@ function loadLogFromCsvText(text) {
                 imu.gz.push(parseFloat(row.gyro_z) || 0);
                 imu.flag.push((row.stroke_flag || '').trim() === '1' ? 1 : 0);
                 if (imu.flag[imu.flag.length - 1] === 1) {
-                    catchUptimes.push(uptime);
+                    tickUptimes.push(uptime);
                 }
             }
             continue;
@@ -126,7 +126,7 @@ function loadLogFromCsvText(text) {
     }
 
     rawPoints.sort((a, b) => (a.time - b.time) || (a.index - b.index));
-    const strokes = buildStrokes(rawPoints, catchUptimes);
+    const strokes = buildStrokes(rawPoints, tickUptimes);
 
     const orderedPoints = [];
     for (const point of rawPoints) {
@@ -157,18 +157,18 @@ function loadLogFromCsvText(text) {
     return {points: orderedPoints, strokes, imu};
 }
 
-// One stroke per pair of consecutive catches (A rows' stroke_flag)
+// One stroke per pair of consecutive stroke ticks (A rows' stroke_flag)
 // no further apart than the firmware's stroke limits: the mean of the
-// GPS speed field over the fixes after the first catch, up to the
+// GPS speed field over the fixes after the first tick, up to the
 // second. Every fix counts, not just the ~1 s points: a whole stroke
 // averages out the surge within it, and the speed field is far less
 // noisy than position steps. Returns [{startTime, endTime, speed,
 // pace}] in GPS ms, oldest first.
-function buildStrokes(fixes, catchUptimes) {
-    if (fixes.length < 2 || catchUptimes.length < 2) {
+function buildStrokes(fixes, tickUptimes) {
+    if (fixes.length < 2 || tickUptimes.length < 2) {
         return [];
     }
-    // A catch's time on the GPS clock, between the G rows around it.
+    // A tick's time on the GPS clock, between the G rows around it.
     const byUptime = fixes.slice().sort((a, b) => a.uptime_ms - b.uptime_ms);
     const gpsTimeAt = (uptimeMs) => {
         let lo = 0;
@@ -184,17 +184,17 @@ function buildStrokes(fixes, catchUptimes) {
         const span = b.uptime_ms - a.uptime_ms;
         return span > 0 ? a.time + (b.time - a.time) * (uptimeMs - a.uptime_ms) / span : a.time;
     };
-    const catchTimes = catchUptimes.map(gpsTimeAt);
+    const tickTimes = tickUptimes.map(gpsTimeAt);
 
     const strokes = [];
     let first = 0; // first fix after the current stroke's start
-    for (let k = 0; k + 1 < catchUptimes.length; k++) {
-        const durationMs = catchUptimes[k + 1] - catchUptimes[k];
+    for (let k = 0; k + 1 < tickUptimes.length; k++) {
+        const durationMs = tickUptimes[k + 1] - tickUptimes[k];
         if (durationMs < MIN_STROKE_MS || durationMs > MAX_STROKE_MS) {
             continue;
         }
-        const start = catchTimes[k];
-        const end = catchTimes[k + 1];
+        const start = tickTimes[k];
+        const end = tickTimes[k + 1];
         while (first < fixes.length && fixes[first].time <= start) {
             first++;
         }
@@ -394,7 +394,7 @@ function placeStrokes(strokes) {
             x: distanceAtTime(midS),
             speed: stroke.speed,
             pace: stroke.pace,
-            // false after a pause or a missed catch: the charts break the line there
+            // false after a pause or a missed tick: the charts break the line there
             followsPrevious: k > 0 && strokes[k - 1].endTime === stroke.startTime
         };
     });

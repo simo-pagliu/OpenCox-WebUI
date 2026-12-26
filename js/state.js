@@ -27,7 +27,7 @@ let totalDistance = 0;
 let totalTime = 0;
 let cumulativeDistances = [];
 let cumulativeTimes = [];
-// Pace is per stroke: the mean GPS speed from one catch to the next.
+// Pace is per stroke: the mean GPS speed from one stroke tick to the next.
 // allStrokes holds them on the session's axes (see placeStrokes);
 // segmentPaces[i] is the pace of the stroke that track segment
 // i -> i + 1 falls in, 0 outside any stroke (map colors).

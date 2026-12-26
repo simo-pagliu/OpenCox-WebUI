@@ -23,6 +23,9 @@ Part of [OpenCox](https://github.com/simo-pagliu/OpenCox):
 - **Statistics**: distance, time, average pace and stroke rate, and the
   average, median, minimum, maximum and 1st/99th percentiles of pace, stroke
   rate and speed, with pace and stroke rate distributions.
+- **Stroke shape**: distributions of the catch-dip and exit-spike widths per
+  stroke, and the whole-stroke fore-aft acceleration curve (drive + recovery)
+  as a density plot with the median profile.
 
 Everything runs in the browser: the log never leaves your computer, and
 there is no server-side code. The libraries are bundled in `vendor/`; only
@@ -92,10 +95,10 @@ services:
 ## How the numbers are computed
 
 - **Pace** is computed per stroke: the mean GPS speed over the fixes from one
-  catch to the next, using the catches the logger marks in the log
+  stroke tick to the next, using the ticks the logger marks in the log
   (`stroke_flag`). The boat's speed surges within every stroke, so a whole
-  stroke is the natural unit to average over. Gaps between catches outside
-  1.2–4.3 s (a pause, or a missed catch) are not counted as strokes and leave
+  stroke is the natural unit to average over. Gaps between ticks outside
+  1.2–4.3 s (a pause, or a missed tick) are not counted as strokes and leave
   a gap in the charts.
 - **Distance** is measured between GPS points at least about 1 s apart:
   summing every 0.2 s step would add the position noise of each fix.
@@ -118,6 +121,7 @@ The log format is described in the
 │   ├── util.js             #   helpers: debounce, formatting, median
 │   ├── state.js            #   shared state, chart theme
 │   ├── log.js              #   CSV parsing, strokes, statistics for a stretch
+│   ├── stroke_shape.js     #   per-stroke shape measurements and charts
 │   ├── charts.js           #   pace & stroke rate profile, selection chart
 │   ├── stats.js            #   statistics panel, distributions
 │   ├── map.js              #   map, colour layers, legend
