@@ -1,8 +1,9 @@
-// Stroke shape: per-stroke entry/exit transient durations and the drive
-// curve, measured from the A rows (fore-aft acceleration + stroke_flag).
-// The measurement mirrors OpenCox-RP2350 analysis/stroke_measure.py, which
-// dumps the same per-stroke rows as CSV for development checks; keep the
-// two in sync.
+// Stroke shape: per-stroke catch/exit transient widths and the whole-stroke
+// curve, measured from the A rows (fore-aft accel, gyro_z, stroke_flag).
+// The anchors and the whole-stroke shape mirror OpenCox-RP2350
+// analysis/stroke_measure.py, which dumps them as CSV for development checks;
+// keep those in sync. (The Python extract keeps the older accel-band
+// entry/exit durations on purpose; see its docstring for the differences.)
 //
 // The functions up to medianProfile() are pure (no DOM, no Chart), so they
 // can be replayed under node against a real log. The render* functions at
@@ -19,10 +20,10 @@ const SHAPE_SMOOTH_K = 5;          // samples, like the Python side
 const SHAPE_DIP_WINDOW = [0.35, 0.85];  // catch dip searched in this fraction of the window
 const SHAPE_CATCH_FRAC = 0.5;      // catch width measured at this fraction of the dip depth
 const SHAPE_EXIT_WINDOW = 0.25;    // gyro exit spike searched in the first 25% of the window
-const SHAPE_POINTS = 25;            // drive curve sampled at 0,4,...,100% of the drive
+const SHAPE_POINTS = 25;            // whole-stroke curve sampled at 0,4,...,100% of the stroke
 
-// imu = {t, ax, ay, az, flag} parallel arrays collected by loadLogFromCsvText.
-// Returns one record per stroke (consecutive stroke_flag catches within the
+// imu = {t, ax, ay, az, gz, flag} parallel arrays from loadLogFromCsvText.
+// Returns one record per stroke (consecutive stroke_flag ticks within the
 // firmware's stroke limits, monotonically stamped):
 //   {win, flagMs, catchDipMs, catchBeginMs, catchEndMs, catchWidthMs,
 //    exitBeginMs, exitEndMs, exitWidthMs, exitProminenceDps,
@@ -241,8 +242,8 @@ function fwhm(values, binCount = 30) {
     };
 }
 
-// Per-phase median of the drive curves: medianProfile[i] is the median of
-// every stroke's shape[i].
+// Per-phase median of the whole-stroke curves: medianProfile[i] is the
+// median of every stroke's shape[i].
 function medianProfile(strokes) {
     if (!strokes.length) {
         return [];
@@ -348,13 +349,23 @@ function renderDurationChart(canvasId, labelId, values, unit) {
 // through each cell) with the median profile as a solid line.
 function renderDriveShapeChart() {
     const canvas = document.getElementById('driveShapeChart');
-    const shaped = strokeMeasurements.filter((s) => s.shape);
-    if (!canvas || !shaped.length) {
+    if (!canvas) {
         return;
     }
     const existing = Chart.getChart('driveShapeChart');
     if (existing) {
         existing.destroy();
+    }
+    const emptyHint = document.getElementById('driveShapeEmpty');
+    const shaped = strokeMeasurements.filter((s) => s.shape);
+    if (!shaped.length) {
+        if (emptyHint) {
+            emptyHint.style.display = 'flex';
+        }
+        return;
+    }
+    if (emptyHint) {
+        emptyHint.style.display = 'none';
     }
 
     const X_BINS = 50;

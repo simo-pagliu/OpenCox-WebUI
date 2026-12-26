@@ -301,6 +301,19 @@ a { color: var(--accent); }
 .stroke-panel .chart-box { height: 340px; }
 .chart-card-title { font-size: 13px; font-weight: 600; color: var(--text); margin-bottom: 4px; }
 .fwhm-label { font-weight: 400; color: var(--text-muted); font-size: 12px; margin-left: 6px; }
+/* Empty-state hint inside a chart box (hidden unless JS shows it) */
+.chart-empty {
+    position: absolute;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    margin: 0;
+    padding: 12px;
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 13px;
+}
 
 /* Stroke shape density plot: a raw canvas (not Chart.js) so per-stroke curves
    can be composited into a continuous, opacity-weighted density band. */

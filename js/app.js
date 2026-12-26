@@ -109,6 +109,10 @@ function resetLoadedData() {
             chart.destroy();
         }
     });
+    const strokeEmpty = document.getElementById('driveShapeEmpty');
+    if (strokeEmpty) {
+        strokeEmpty.style.display = 'none';
+    }
     paceProfileChart = null;
     allStrokes = [];
     segmentPaces = [];
